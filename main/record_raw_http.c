@@ -1,12 +1,20 @@
 /*
- * Record raw PCM from the on-board microphone (ES8388 ADC) and upload it to
- * the example HTTP server as a chunked WAV stream.
+ * Record PCM from an analog microphone connected to the ESP32 internal ADC
+ * (ADC1) and upload it to the example HTTP server as a chunked WAV stream.
  *
- * This is a native ESP-IDF v6.x implementation of the original ESP-ADF
- * "pipeline_raw_http" example.  It uses the new I2S/I2C drivers and the
- * esp_codec_dev component, so it does not depend on ESP-ADF.
+ * The ADC continuous (DMA) driver samples at 32 kHz; consecutive pairs are
+ * averaged and decimated to 16 kHz mono 16-bit PCM.
  *
- * Hardware: ESP32-Lyrat V4.3 (ES8388 codec)
+ * Wiring (default):
+ *   mic module OUT -> GPIO34 (ADC1_CH6)
+ *   mic module VCC -> 3.3 V
+ *   mic module GND -> GND
+ * Use a microphone module with a biased/AC-coupled output (e.g. MAX9814 or
+ * MAX4466).  A bare electret capsule needs its own bias resistor and coupling
+ * capacitor.
+ *
+ * REC  button: GPIO36 (active low) - press to record, release to upload
+ * MODE button: GPIO39 (active low) - restart
  */
 
 #include <assert.h>
@@ -18,6 +26,7 @@
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
 
+#include "esp_adc/adc_continuous.h"
 #include "esp_event.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
@@ -27,41 +36,42 @@
 #include "nvs_flash.h"
 
 #include "driver/gpio.h"
-#include "driver/i2c_master.h"
-#include "driver/i2s_std.h"
-
-#include "esp_codec_dev.h"
-#include "esp_codec_dev_defaults.h"
-#include "es8388_codec.h"
+#include "hal/adc_types.h"
+#include "soc/soc_caps.h"
 
 static const char *TAG = "REC_RAW_HTTP";
 
-/* ESP32-Lyrat V4.3 board wiring */
-#define I2C_SDA_GPIO        GPIO_NUM_18
-#define I2C_SCL_GPIO        GPIO_NUM_23
+/* ---- Microphone / ADC configuration ------------------------------------ */
 
-#define I2S_MCLK_GPIO       GPIO_NUM_0
-#define I2S_BCLK_GPIO       GPIO_NUM_5
-#define I2S_WS_GPIO         GPIO_NUM_25
-#define I2S_DOUT_GPIO       GPIO_NUM_26
-#define I2S_DIN_GPIO        GPIO_NUM_35
+/* ADC1 channel 6 is GPIO34 on the ESP32.  For GPIO35 use ADC_CHANNEL_7. */
+#define MIC_ADC_CHANNEL     ADC_CHANNEL_6
+#define MIC_ADC_ATTEN       ADC_ATTEN_DB_12     /* ~0 - 3.1 V input range */
+#define MIC_ADC_GAIN        2                   /* software gain */
+
+/* The ESP32 ADC DMA minimum rate is 20 kHz, so sample at 32 kHz and
+ * decimate by 2 to produce 16 kHz audio. */
+#define ADC_SAMPLE_RATE     32000
+#define ADC_DECIMATION      2
+#define AUDIO_SAMPLE_RATE   (ADC_SAMPLE_RATE / ADC_DECIMATION)
+
+#define AUDIO_BITS          16
+#define AUDIO_CHANNELS      1
+
+/* 1024 bytes = 512 ADC samples = 16 ms at 32 kHz */
+#define ADC_FRAME_BYTES     1024
+#define ADC_MAX_SAMPLES     (ADC_FRAME_BYTES / SOC_ADC_DIGI_RESULT_BYTES)
+#define PCM_MAX_SAMPLES     (ADC_MAX_SAMPLES / ADC_DECIMATION)
 
 #define BUTTON_REC_GPIO     GPIO_NUM_36
 #define BUTTON_MODE_GPIO    GPIO_NUM_39
 
-#define AUDIO_SAMPLE_RATE   16000
-#define AUDIO_BITS          16
-#define AUDIO_CHANNELS      1
-
-/* Read 512 stereo frames at a time, send 512 mono samples */
-#define READ_FRAMES         512
-
 static EventGroupHandle_t s_wifi_events;
 #define WIFI_CONNECTED_BIT  BIT0
 
-static i2c_master_bus_handle_t s_i2c_bus;
-static i2s_chan_handle_t s_i2s_rx;
-static esp_codec_dev_handle_t s_codec;
+static adc_continuous_handle_t s_adc;
+static int32_t s_dc_offset = 2048 * 16;
+static int16_t s_pending_sample;
+static bool s_have_pending;
 
 static void wifi_event_handler(void *arg, esp_event_base_t event_base,
                                int32_t event_id, void *event_data)
@@ -120,106 +130,47 @@ static void button_init(void)
     ESP_ERROR_CHECK(gpio_config(&io));
 }
 
-static inline bool button_pressed(void)
+static inline bool rec_pressed(void)
 {
     return gpio_get_level(BUTTON_REC_GPIO) == 0;
 }
 
-static void codec_hw_init(void)
+static void adc_init(void)
 {
-    i2c_master_bus_config_t i2c_cfg = {
-        .i2c_port = I2C_NUM_0,
-        .sda_io_num = I2C_SDA_GPIO,
-        .scl_io_num = I2C_SCL_GPIO,
-        .clk_source = I2C_CLK_SRC_DEFAULT,
-        .glitch_ignore_cnt = 7,
-        .flags.enable_internal_pullup = true,
+    adc_continuous_handle_cfg_t adc_cfg = {
+        .max_store_buf_size = 4096,
+        .conv_frame_size = ADC_FRAME_BYTES,
     };
-    ESP_ERROR_CHECK(i2c_new_master_bus(&i2c_cfg, &s_i2c_bus));
+    ESP_ERROR_CHECK(adc_continuous_new_handle(&adc_cfg, &s_adc));
 
-    i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
-    chan_cfg.dma_desc_num = 6;
-    chan_cfg.dma_frame_num = 240;
-    chan_cfg.auto_clear = true;
-    ESP_ERROR_CHECK(i2s_new_channel(&chan_cfg, NULL, &s_i2s_rx));
-
-    i2s_std_config_t std_cfg = {
-        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(AUDIO_SAMPLE_RATE),
-        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
-        .gpio_cfg = {
-            .mclk = I2S_MCLK_GPIO,
-            .bclk = I2S_BCLK_GPIO,
-            .ws = I2S_WS_GPIO,
-            .dout = I2S_DOUT_GPIO,
-            .din = I2S_DIN_GPIO,
-            .invert_flags = {.mclk_inv = false, .bclk_inv = false, .ws_inv = false},
-        },
+    adc_digi_pattern_config_t pattern = {
+        .atten = MIC_ADC_ATTEN,
+        .channel = MIC_ADC_CHANNEL,
+        .unit = ADC_UNIT_1,
+        .bit_width = SOC_ADC_DIGI_MAX_BITWIDTH,
     };
-    ESP_ERROR_CHECK(i2s_channel_init_std_mode(s_i2s_rx, &std_cfg));
-
-    audio_codec_i2c_cfg_t i2c_codec_cfg = {
-        .port = I2C_NUM_0,
-        .addr = ES8388_CODEC_DEFAULT_ADDR,
-        .bus_handle = s_i2c_bus,
+    adc_continuous_config_t dig_cfg = {
+        .pattern_num = 1,
+        .adc_pattern = &pattern,
+        .sample_freq_hz = ADC_SAMPLE_RATE,
+        .conv_mode = ADC_CONV_SINGLE_UNIT_1,
     };
-    const audio_codec_ctrl_if_t *ctrl_if = audio_codec_new_i2c_ctrl(&i2c_codec_cfg);
-    assert(ctrl_if);
-
-    audio_codec_i2s_cfg_t i2s_codec_cfg = {
-        .port = I2S_NUM_0,
-        .rx_handle = s_i2s_rx,
-        .tx_handle = NULL,
-    };
-    const audio_codec_data_if_t *data_if = audio_codec_new_i2s_data(&i2s_codec_cfg);
-    assert(data_if);
-
-    es8388_codec_cfg_t es_cfg = {
-        .ctrl_if = ctrl_if,
-        .gpio_if = audio_codec_new_gpio(),
-        .codec_mode = ESP_CODEC_DEV_WORK_MODE_ADC,
-        .master_mode = false,
-        .pa_pin = -1,
-        .pa_reverted = false,
-        .hw_gain = {
-            .pa_voltage = 5.0f,
-            .codec_dac_voltage = 3.3f,
-        },
-    };
-    const audio_codec_if_t *codec_if = es8388_codec_new(&es_cfg);
-    assert(codec_if);
-
-    esp_codec_dev_cfg_t dev_cfg = {
-        .dev_type = ESP_CODEC_DEV_TYPE_IN,
-        .codec_if = codec_if,
-        .data_if = data_if,
-    };
-    s_codec = esp_codec_dev_new(&dev_cfg);
-    assert(s_codec);
+    ESP_ERROR_CHECK(adc_continuous_config(s_adc, &dig_cfg));
 }
 
-static bool codec_open(void)
+/* Convert a 12-bit unsigned ADC value to signed 16-bit PCM.
+ * A slow DC tracker removes the microphone bias / ADC offset. */
+static inline int16_t adc_to_pcm(uint32_t raw)
 {
-    esp_codec_dev_sample_info_t fs = {
-        .bits_per_sample = AUDIO_BITS,
-        .channel = 2,
-        .channel_mask = 0,
-        .sample_rate = AUDIO_SAMPLE_RATE,
-        .mclk_multiple = 0,
-    };
-    int ret = esp_codec_dev_open(s_codec, &fs);
-    if (ret != ESP_CODEC_DEV_OK) {
-        ESP_LOGE(TAG, "Failed to open codec: %d", ret);
-        return false;
+    int32_t x = (int32_t)raw * 16;
+    s_dc_offset += (x - s_dc_offset) / 512;
+    int32_t sample = (x - s_dc_offset) * MIC_ADC_GAIN;
+    if (sample > 32767) {
+        sample = 32767;
+    } else if (sample < -32768) {
+        sample = -32768;
     }
-    esp_codec_dev_set_in_gain(s_codec, 0.0f);
-    return true;
-}
-
-static void codec_close(void)
-{
-    if (s_codec) {
-        esp_codec_dev_close(s_codec);
-    }
+    return (int16_t)sample;
 }
 
 static esp_http_client_handle_t upload_open(void)
@@ -254,42 +205,58 @@ static esp_http_client_handle_t upload_open(void)
 
 static void record_and_upload(void)
 {
-    if (!codec_open()) {
-        return;
-    }
-
     esp_http_client_handle_t client = upload_open();
     if (client == NULL) {
-        codec_close();
         return;
     }
 
-    static int16_t raw[READ_FRAMES * 2];
-    static int16_t mono[READ_FRAMES];
-    bool ok = true;
-    int total = 0;
+    if (adc_continuous_start(s_adc) != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to start ADC");
+        esp_http_client_close(client);
+        esp_http_client_cleanup(client);
+        return;
+    }
 
-    while (button_pressed()) {
-        int n = esp_codec_dev_read(s_codec, raw, sizeof(raw));
-        if (n <= 0) {
-            vTaskDelay(pdMS_TO_TICKS(10));
+    static adc_continuous_data_t adc_data[ADC_MAX_SAMPLES];
+    static int16_t pcm[PCM_MAX_SAMPLES];
+    int total = 0;
+    bool ok = true;
+
+    s_have_pending = false;
+    s_dc_offset = 2048 * 16;
+
+    while (rec_pressed()) {
+        uint32_t num = 0;
+        esp_err_t ret = adc_continuous_read_parse(s_adc, adc_data, ADC_MAX_SAMPLES, &num, 100);
+        if (ret != ESP_OK) {
             continue;
         }
 
-        int frames = n / (int)(2 * sizeof(int16_t)); /* stereo 16-bit frames */
-        if (frames > READ_FRAMES) {
-            frames = READ_FRAMES;
+        int n = 0;
+        for (uint32_t i = 0; i < num; i++) {
+            if (!adc_data[i].valid) {
+                continue;
+            }
+            int16_t sample = adc_to_pcm(adc_data[i].raw_data);
+            if (!s_have_pending) {
+                s_pending_sample = sample;
+                s_have_pending = true;
+            } else {
+                if (n < PCM_MAX_SAMPLES) {
+                    /* simple 2-tap average also acts as a mild low-pass */
+                    pcm[n++] = (int16_t)(((int32_t)s_pending_sample + sample) / 2);
+                }
+                s_have_pending = false;
+            }
         }
-        for (int i = 0; i < frames; i++) {
-            mono[i] = raw[2 * i]; /* left channel */
-        }
-        int bytes = frames * (int)sizeof(int16_t);
+
+        int bytes = n * (int)sizeof(int16_t);
         if (bytes <= 0) {
             continue;
         }
 
         if (esp_http_client_chunk_write_begin(client, bytes) != 0 ||
-                esp_http_client_write(client, (const char *)mono, bytes) != bytes ||
+                esp_http_client_write(client, (const char *)pcm, bytes) != bytes ||
                 esp_http_client_chunk_write_end(client, false) != 0) {
             ESP_LOGE(TAG, "HTTP write failed after %d bytes", total);
             ok = false;
@@ -298,6 +265,8 @@ static void record_and_upload(void)
         total += bytes;
         ESP_LOGD(TAG, "Sent %d bytes", total);
     }
+
+    adc_continuous_stop(s_adc);
 
     if (ok) {
         if (esp_http_client_write(client, "0\r\n\r\n", 5) != 5) {
@@ -310,7 +279,6 @@ static void record_and_upload(void)
 
     esp_http_client_close(client);
     esp_http_client_cleanup(client);
-    codec_close();
 }
 
 void app_main(void)
@@ -327,8 +295,10 @@ void app_main(void)
 
     wifi_init_sta();
     button_init();
-    codec_hw_init();
+    adc_init();
 
+    ESP_LOGI(TAG, "Mic input: ADC1 channel %d, %d Hz mono",
+             MIC_ADC_CHANNEL, AUDIO_SAMPLE_RATE);
     ESP_LOGI(TAG, "Press the [Rec] button to record, release it to upload");
 
     while (true) {
@@ -336,21 +306,21 @@ void app_main(void)
             ESP_LOGI(TAG, "Mode button pressed, restarting...");
             esp_restart();
         }
-        if (!button_pressed()) {
+        if (!rec_pressed()) {
             vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }
 
         /* Debounce */
         vTaskDelay(pdMS_TO_TICKS(30));
-        if (!button_pressed()) {
+        if (!rec_pressed()) {
             continue;
         }
 
         ESP_LOGI(TAG, "Recording...");
         record_and_upload();
 
-        while (button_pressed()) {
+        while (rec_pressed()) {
             vTaskDelay(pdMS_TO_TICKS(20));
         }
         ESP_LOGI(TAG, "Ready");

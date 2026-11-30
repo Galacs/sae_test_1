@@ -10,15 +10,14 @@
 
 开发板和 HTTP 服务器正确运行后，当按下音频板上的 [Rec] 按键时，将录制语音数据并通过 HTTP 流上传数据到 HTTP 服务器，当释放 [Rec] 按键时，停止录音。同时 PC 端 HTTP 服务器将收到的数据写入以接收时间为名称的 WAV 文件中。
 
-> **注意：** 本例程已移植为原生 **ESP-IDF v6.1.1** 应用，不再使用 ESP-ADF
-> （ADF v2.x 的 `audio_stream` 仍依赖 ESP-IDF 6 已移除的旧版 `driver/i2s.h` API）。
-> REC 按键、ES8388 编解码器、I2S 采集和分块 HTTP 上传均直接使用
-> `esp_driver_i2s`、`esp_driver_i2c`、`esp_http_client` 和 `esp_codec_dev` 组件实现。
+> **注意：** 本例程是原生 **ESP-IDF v6.1.1** 应用，使用 **ESP32 内部 ADC** 采集麦克风，
+> 不再使用 ESP-ADF、ES8388 编解码器和 I2S。ADC 连续（DMA）驱动以 32 kHz 采样，
+> 固件将其抽取为 16 kHz 单声道 16-bit PCM，再通过分块 HTTP 上传。
 
 本例程的完整数据流如下：
 
 ```text
-mic ---> ES8388 ADC ---> I2S RX ---> chunked HTTP POST >>>> [Wi-Fi] >>>> http_server ---> wav_file
+模拟麦克风 ---> ESP32 ADC1 (GPIO34) ---> 32 kHz DMA ---> 抽取为 16 kHz ---> 分块 HTTP POST ---> http_server ---> wav_file
 ```
 
 
@@ -27,8 +26,21 @@ mic ---> ES8388 ADC ---> I2S RX ---> chunked HTTP POST >>>> [Wi-Fi] >>>> http_se
 
 ### 硬件要求
 
-本例程默认适配 **ESP32-Lyrat V4.3** 音频开发板（ES8388 编解码器）。
-开发板引脚定义位于 [`main/record_raw_http.c`](main/record_raw_http.c) 顶部，使用其他开发板时请修改该处的引脚定义。
+将带有偏置/交流耦合输出的模拟麦克风模块（例如 MAX9814 或 MAX4466）连接到空闲的 ADC1 引脚：
+
+```text
+麦克风模块 VCC -> 3.3 V
+麦克风模块 GND -> GND
+麦克风模块 OUT -> GPIO34 (ADC1_CH6)
+```
+
+默认输入为 **GPIO34 / ADC1_CH6**，12 dB 衰减（约 0–3.1 V 输入范围）。请勿让引脚电压超过 3.3 V。
+如需改用 GPIO35，请将 [`main/record_raw_http.c`](main/record_raw_http.c) 顶部的
+`MIC_ADC_CHANNEL` 改为 `ADC_CHANNEL_7`。裸驻极体麦克风需要额外的偏置电阻和耦合电容，
+建议直接使用现成的麦克风模块。
+
+> ESP32-Lyrat V4.3 的 GPIO34 被用作 SD 卡检测，板载麦克风也经过 ES8388 编解码器，
+> 因此本内部 ADC 版本适用于将模拟麦克风输出直接接到 ADC 引脚的自定义板。
 
 
 ## 编译和下载
@@ -77,190 +89,51 @@ idf.py -p PORT flash monitor
 - 文件 server.py 在此示例的根目录下，并确保此目录可写，运行 `python server.py`，Python 脚本运行 log 如下：
 
 ```c
-python2 server.py
+python3 server.py
 Serving HTTP on 192.168.5.72 port 8000
 ```
 
 - 例程开始运行后，会先连接 Wi-Fi，Wi-Fi 连接成功后，按下 [Rec] 键录音，这时录制的声音会被上传到 HTTP 服务器的目录下，文件命名内容为当天的时间日期、音频采样率和通道数，并用下划线隔开，如` 20210918T070420Z_16000_16_2.wav`。
 
-- 开发板的日志如下：
+- 开发板连接 Wi-Fi 后等待 [Rec] 按键：
 
-```c
-I (0) cpu_start: App cpu up.
-I (526) heap_init: Initializing. RAM available for dynamic allocation:
-I (533) heap_init: At 3FFAE6E0 len 00001920 (6 KiB): DRAM
-I (539) heap_init: At 3FFB9AD8 len 00026528 (153 KiB): DRAM
-I (545) heap_init: At 3FFE0440 len 00003AE0 (14 KiB): D/IRAM
-I (552) heap_init: At 3FFE4350 len 0001BCB0 (111 KiB): D/IRAM
-I (558) heap_init: At 40095C68 len 0000A398 (40 KiB): IRAM
-I (564) cpu_start: Pro cpu start user code
-I (247) cpu_start: Starting scheduler on PRO CPU.
-I (0) cpu_start: Starting scheduler on APP CPU.
-I (277) REC_RAW_HTTP: [ 1 ] Initialize Button Peripheral & Connect to wifi network
-I (297) wifi:wifi driver task: 3ffc2c98, prio:23, stack:3584, core=0
-I (347) wifi:wifi firmware version: 5f8804c
-I (347) wifi:config NVS flash: enabled
-I (347) wifi:config nano formating: disabled
-I (347) wifi:Init dynamic tx buffer num: 32
-I (347) wifi:Init data frame dynamic rx buffer num: 32
-I (357) wifi:Init management frame dynamic rx buffer num: 32
-I (357) wifi:Init management short buffer num: 32
-I (367) wifi:Init static rx buffer size: 1600
-I (367) wifi:Init static rx buffer num: 10
-I (367) wifi:Init dynamic rx buffer num: 32
-W (377) phy_init: failed to load RF calibration data (0xffffffff), falling back to full calibration
-I (547) phy: phy_version: 4180, cb3948e, Sep 12 2019, 16:39:13, 0, 2
-I (567) wifi:mode : sta (94:b9:7e:65:c2:44)
-I (1907) wifi:new:<11,0>, old:<1,0>, ap:<255,255>, sta:<11,0>, prof:1
-I (2887) wifi:state: init -> auth (b0)
-I (2897) wifi:state: auth -> assoc (0)
-I (2907) wifi:state: assoc -> run (10)
-I (2917) wifi:connected with esp32, aid = 2, channel 11, BW20, bssid = fc:ec:da:b7:11:c7
-I (2917) wifi:security type: 4, phy: bgn, rssi: -32
-I (2917) wifi:pm start, type: 1
-
-I (2977) wifi:AP's beacon interval = 102400 us, DTIM period = 3
-I (4777) REC_RAW_HTTP: [ 2 ] Start codec chip
-E (4777) gpio: gpio_install_isr_service(412): GPIO isr service already installed
-I (4797) REC_RAW_HTTP: [3.0] Create audio pipeline for recording
-I (4797) REC_RAW_HTTP: [3.1] Create http stream to post data to server
-I (4807) REC_RAW_HTTP: [3.2] Create i2s stream to read audio data from codec chip
-I (4817) REC_RAW_HTTP: [3.3] Register all elements to audio pipeline
-I (4817) REC_RAW_HTTP: [3.4] Link it together [codec_chip]-->i2s_stream->http_stream-->[http_server]
-W (4847) PERIPH_TOUCH: _touch_init
-I (4847) REC_RAW_HTTP: [ 4 ] Press [Rec] button to record, Press [Mode] to exit
-I (11447) REC_RAW_HTTP: [ * ] [Rec] input key event, resuming pipeline ...
-Total bytes written: 141312
-I (14937) REC_RAW_HTTP: [ * ] [Rec] key released, stop pipeline ...
-W (14937) AUDIO_ELEMENT: IN-[http] AEL_IO_ABORT
-W (14937) HTTP_STREAM: No output due to stopping
-I (14937) REC_RAW_HTTP: [ + ] HTTP client HTTP_STREAM_POST_REQUEST, write end chunked marker
-E (14957) TRANS_TCP: tcp_poll_read select error 104, errno = Connection reset by peer, fd = 54
-I (14957) REC_RAW_HTTP: [ + ] HTTP client HTTP_STREAM_FINISH_REQUEST
-W (14967) AUDIO_PIPELINE: Without stop, st:1
-W (14967) AUDIO_PIPELINE: Without wait stop, st:1
+```text
+I (xxx) REC_RAW_HTTP: Got IP: 192.168.2.45
+I (xxx) REC_RAW_HTTP: Wi-Fi connected
+I (xxx) REC_RAW_HTTP: Mic input: GPIO34 (ADC1 channel 6), 16000 Hz mono
+I (xxx) REC_RAW_HTTP: Press the [Rec] button to record, release it to upload
+I (xxx) REC_RAW_HTTP: Recording...
+I (xxx) REC_RAW_HTTP: Upload complete: 141312 bytes, HTTP status 200
 ```
 
-- HTTP 服务器的日志如下：
+- 最后按 [Mode] 键可重启例程。
 
-```c
-python2 server.py
-Serving HTTP on 192.168.5.72 port 8000
-Audio information, sample rates: 16000, bits: 16, channel(s): 2
-Total bytes received: 141312
-192.168.5.187 - - [18/Sep/2021 15:04:20] "POST /upload HTTP/1.1" 200 -
-```
-
-- 最后按 [Mode] 键，退出例程。
-
-```c
-W (197635) REC_RAW_HTTP: [ * ] [Set] input key event, exit the demo ...
-I (197635) REC_RAW_HTTP: [ 5 ] Stop audio_pipeline
-W (197635) AUDIO_PIPELINE: Without stop, st:1
-W (197635) AUDIO_PIPELINE: Without wait stop, st:1
-W (197645) AUDIO_ELEMENT: [i2s] Element has not create when AUDIO_ELEMENT_TERMINATE
-W (197655) AUDIO_ELEMENT: [http] Element has not create when AUDIO_ELEMENT_TERMINATE
-W (197655) AUDIO_PIPELINE: There are no listener registered
-W (197675) AUDIO_PIPELINE: There are no listener registered
-W (197675) AUDIO_ELEMENT: [http] Element has not create when AUDIO_ELEMENT_TERMINATE
-W (197685) AUDIO_ELEMENT: [i2s] Element has not create when AUDIO_ELEMENT_TERMINATE
-I (197695) wifi:state: run -> init (0)
-I (197695) wifi:pm stop, total sleep time: 186442255 us / 194856817 us
-
-I (197695) wifi:new:<11,0>, old:<11,0>, ap:<255,255>, sta:<11,0>, prof:1
-W (197705) PERIPH_WIFI: Wi-Fi disconnected from SSID esp32, auto-reconnect disabled, reconnect after 1000 ms
-I (197715) wifi:flush txq
-I (197715) wifi:stop sw txq
-I (197725) wifi:lmac stop hw txq
-I (197725) wifi:Deinit lldesc rx mblock:10
+```text
+I (xxx) REC_RAW_HTTP: Mode button pressed, restarting...
 ```
 
 
 ### 日志输出
 
-以下为本例程的完整日志。
+典型日志如下：
 
-```c
-I (0) cpu_start: App cpu up.
-I (526) heap_init: Initializing. RAM available for dynamic allocation:
-I (533) heap_init: At 3FFAE6E0 len 00001920 (6 KiB): DRAM
-I (539) heap_init: At 3FFB9AD8 len 00026528 (153 KiB): DRAM
-I (545) heap_init: At 3FFE0440 len 00003AE0 (14 KiB): D/IRAM
-I (552) heap_init: At 3FFE4350 len 0001BCB0 (111 KiB): D/IRAM
-I (558) heap_init: At 40095C68 len 0000A398 (40 KiB): IRAM
-I (564) cpu_start: Pro cpu start user code
-I (247) cpu_start: Starting scheduler on PRO CPU.
-I (0) cpu_start: Starting scheduler on APP CPU.
-I (277) REC_RAW_HTTP: [ 1 ] Initialize Button Peripheral & Connect to wifi network
-I (297) wifi:wifi driver task: 3ffc2c98, prio:23, stack:3584, core=0
-I (347) wifi:wifi firmware version: 5f8804c
-I (347) wifi:config NVS flash: enabled
-I (347) wifi:config nano formating: disabled
-I (347) wifi:Init dynamic tx buffer num: 32
-I (347) wifi:Init data frame dynamic rx buffer num: 32
-I (357) wifi:Init management frame dynamic rx buffer num: 32
-I (357) wifi:Init management short buffer num: 32
-I (367) wifi:Init static rx buffer size: 1600
-I (367) wifi:Init static rx buffer num: 10
-I (367) wifi:Init dynamic rx buffer num: 32
-W (377) phy_init: failed to load RF calibration data (0xffffffff), falling back to full calibration
-I (547) phy: phy_version: 4180, cb3948e, Sep 12 2019, 16:39:13, 0, 2
-I (567) wifi:mode : sta (94:b9:7e:65:c2:44)
-I (1907) wifi:new:<11,0>, old:<1,0>, ap:<255,255>, sta:<11,0>, prof:1
-I (2887) wifi:state: init -> auth (b0)
-I (2897) wifi:state: auth -> assoc (0)
-I (2907) wifi:state: assoc -> run (10)
-I (2917) wifi:connected with esp32, aid = 2, channel 11, BW20, bssid = fc:ec:da:b7:11:c7
-I (2917) wifi:security type: 4, phy: bgn, rssi: -32
-I (2917) wifi:pm start, type: 1
-
-I (2977) wifi:AP's beacon interval = 102400 us, DTIM period = 3
-I (4777) REC_RAW_HTTP: [ 2 ] Start codec chip
-E (4777) gpio: gpio_install_isr_service(412): GPIO isr service already installed
-I (4797) REC_RAW_HTTP: [3.0] Create audio pipeline for recording
-I (4797) REC_RAW_HTTP: [3.1] Create http stream to post data to server
-I (4807) REC_RAW_HTTP: [3.2] Create i2s stream to read audio data from codec chip
-I (4817) REC_RAW_HTTP: [3.3] Register all elements to audio pipeline
-I (4817) REC_RAW_HTTP: [3.4] Link it together [codec_chip]-->i2s_stream->http_stream-->[http_server]
-W (4847) PERIPH_TOUCH: _touch_init
-I (4847) REC_RAW_HTTP: [ 4 ] Press [Rec] button to record, Press [Mode] to exit
-I (11447) REC_RAW_HTTP: [ * ] [Rec] input key event, resuming pipeline ...
-Total bytes written: 141312
-I (14937) REC_RAW_HTTP: [ * ] [Rec] key released, stop pipeline ...
-W (14937) AUDIO_ELEMENT: IN-[http] AEL_IO_ABORT
-W (14937) HTTP_STREAM: No output due to stopping
-I (14937) REC_RAW_HTTP: [ + ] HTTP client HTTP_STREAM_POST_REQUEST, write end chunked marker
-E (14957) TRANS_TCP: tcp_poll_read select error 104, errno = Connection reset by peer, fd = 54
-I (14957) REC_RAW_HTTP: [ + ] HTTP client HTTP_STREAM_FINISH_REQUEST
-W (14967) AUDIO_PIPELINE: Without stop, st:1
-W (14967) AUDIO_PIPELINE: Without wait stop, st:1
-W (197635) REC_RAW_HTTP: [ * ] [Set] input key event, exit the demo ...
-I (197635) REC_RAW_HTTP: [ 5 ] Stop audio_pipeline
-W (197635) AUDIO_PIPELINE: Without stop, st:1
-W (197635) AUDIO_PIPELINE: Without wait stop, st:1
-W (197645) AUDIO_ELEMENT: [i2s] Element has not create when AUDIO_ELEMENT_TERMINATE
-W (197655) AUDIO_ELEMENT: [http] Element has not create when AUDIO_ELEMENT_TERMINATE
-W (197655) AUDIO_PIPELINE: There are no listener registered
-W (197675) AUDIO_PIPELINE: There are no listener registered
-W (197675) AUDIO_ELEMENT: [http] Element has not create when AUDIO_ELEMENT_TERMINATE
-W (197685) AUDIO_ELEMENT: [i2s] Element has not create when AUDIO_ELEMENT_TERMINATE
-I (197695) wifi:state: run -> init (0)
-I (197695) wifi:pm stop, total sleep time: 186442255 us / 194856817 us
-
-I (197695) wifi:new:<11,0>, old:<11,0>, ap:<255,255>, sta:<11,0>, prof:1
-W (197705) PERIPH_WIFI: Wi-Fi disconnected from SSID esp32, auto-reconnect disabled, reconnect after 1000 ms
-I (197715) wifi:flush txq
-I (197715) wifi:stop sw txq
-I (197725) wifi:lmac stop hw txq
-I (197725) wifi:Deinit lldesc rx mblock:10
+```text
+I (xxx) REC_RAW_HTTP: Connecting to Wi-Fi SSID "myssid"...
+I (xxx) REC_RAW_HTTP: Got IP: 192.168.2.45
+I (xxx) REC_RAW_HTTP: Wi-Fi connected
+I (xxx) REC_RAW_HTTP: Mic input: GPIO34 (ADC1 channel 6), 16000 Hz mono
+I (xxx) REC_RAW_HTTP: Press the [Rec] button to record, release it to upload
+I (xxx) REC_RAW_HTTP: Recording...
+I (xxx) REC_RAW_HTTP: Upload complete: 141312 bytes, HTTP status 200
+I (xxx) REC_RAW_HTTP: Ready
 ```
 
 HTTP 服务器端的完整日志如下：
 
 ```c
-python2 server.py
+python3 server.py
 Serving HTTP on 192.168.5.72 port 8000
-Audio information, sample rates: 16000, bits: 16, channel(s): 2
+Audio information, sample rates: 16000, bits: 16, channel(s): 1
 Total bytes received: 141312
 192.168.5.187 - - [18/Sep/2021 15:04:20] "POST /upload HTTP/1.1" 200 -
 ```
