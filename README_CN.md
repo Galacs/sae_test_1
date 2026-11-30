@@ -10,10 +10,15 @@
 
 开发板和 HTTP 服务器正确运行后，当按下音频板上的 [Rec] 按键时，将录制语音数据并通过 HTTP 流上传数据到 HTTP 服务器，当释放 [Rec] 按键时，停止录音。同时 PC 端 HTTP 服务器将收到的数据写入以接收时间为名称的 WAV 文件中。
 
-本例程的完整的管道如下：
+> **注意：** 本例程已移植为原生 **ESP-IDF v6.1.1** 应用，不再使用 ESP-ADF
+> （ADF v2.x 的 `audio_stream` 仍依赖 ESP-IDF 6 已移除的旧版 `driver/i2s.h` API）。
+> REC 按键、ES8388 编解码器、I2S 采集和分块 HTTP 上传均直接使用
+> `esp_driver_i2s`、`esp_driver_i2c`、`esp_http_client` 和 `esp_codec_dev` 组件实现。
 
-```c
-mic ---> codec_chip ---> i2s_stream ---> http_stream >>>> [Wi-Fi] >>>> http_server ---> wav_file
+本例程的完整数据流如下：
+
+```text
+mic ---> ES8388 ADC ---> I2S RX ---> chunked HTTP POST >>>> [Wi-Fi] >>>> http_server ---> wav_file
 ```
 
 
@@ -22,7 +27,8 @@ mic ---> codec_chip ---> i2s_stream ---> http_stream >>>> [Wi-Fi] >>>> http_serv
 
 ### 硬件要求
 
-本例程支持的开发板在 `$ADF_PATH/examples/README_CN.md` 文档中[例程与乐鑫音频开发板的兼容性表格](../../README_CN.md#例程与乐鑫音频开发板的兼容性)中有标注，表格中标有绿色复选框的开发板均可运行本例程。请记住，如下面的 [配置](#配置) 一节所述，可以在 `menuconfig` 中选择开发板。
+本例程默认适配 **ESP32-Lyrat V4.3** 音频开发板（ES8388 编解码器）。
+开发板引脚定义位于 [`main/record_raw_http.c`](main/record_raw_http.c) 顶部，使用其他开发板时请修改该处的引脚定义。
 
 
 ## 编译和下载
@@ -30,16 +36,10 @@ mic ---> codec_chip ---> i2s_stream ---> http_stream >>>> [Wi-Fi] >>>> http_serv
 
 ### IDF 默认分支
 
-本例程支持 IDF release/v5.0 及以后的分支，例程默认使用 ADF 的內建分支 `$ADF_PATH/esp-idf`。
+ESP-IDF **v6.1.1**（或其他 v6.x 版本）。本例程不再需要 ESP-ADF，也不再使用 `ADF_PATH`。
 
 
 ### 配置
-
-本例程默认选择的开发板是 `ESP32-Lyrat V4.3`，如果需要在其他的开发板上运行此例程，则需要在 menuconfig 中选择开发板的配置，例如选择 `ESP32-Lyrat-Mini V1.1`。
-
-```c
-menuconfig > Audio HAL > ESP32-Lyrat-Mini V1.1
-```
 
 本例程需要先配置 Wi-Fi 连接信息，通过运行 `menuconfig > Example Configuration` 填写 `Wi-Fi SSID` 和 `Wi-Fi Password`。
 
@@ -59,12 +59,13 @@ menuconfig > Example Configuration > (http://192.168.5.72:8000/upload) Server UR
 请先编译版本并烧录到开发板上，然后运行 monitor 工具来查看串口输出 (替换 PORT 为端口名称)：
 
 ```
+idf.py build
 idf.py -p PORT flash monitor
 ```
 
 退出调试界面使用 ``Ctrl-]``。
 
-有关配置和使用 ESP-IDF 生成项目的完整步骤，请参阅 [《ESP-IDF 编程指南》](https://docs.espressif.com/projects/esp-idf/zh_CN/release-v5.3/esp32/index.html)。
+有关配置和使用 ESP-IDF 生成项目的完整步骤，请参阅 [《ESP-IDF 编程指南》](https://docs.espressif.com/projects/esp-idf/zh_CN/release-v6.1/esp32/index.html)。
 
 
 ## 如何使用例程

@@ -1,7 +1,6 @@
-﻿# Record and Upload WAV Files to HTTP Server
+# Record and Upload WAV Files to HTTP Server
 
 - [中文版本](./README_CN.md)
-- Basic Example: ![alt text](../../../docs/_static/level_basic.png "Basic Example")
 
 
 ## Example Brief
@@ -10,10 +9,16 @@ This example demonstrates the process of using HTTP stream to upload voice data 
 
 After the development board and HTTP server are running correctly, press the [Rec] key on the audio board to record and upload the voice data to the HTTP server via HTTP streaming, and release the key to stop the recording. At the same time, the HTTP server on the PC side writes the received data into the WAV file and name it after the receiving time.
 
-The complete pipeline of this example is as follows:
+> **Note:** This project has been ported to a native **ESP-IDF v6.1.1** application.
+> ESP-ADF is no longer used (ADF v2.x's `audio_stream` still depends on the legacy
+> `driver/i2s.h` API that ESP-IDF 6 removed). The REC button, ES8388 codec,
+> I2S capture and chunked HTTP upload are implemented directly with the
+> `esp_driver_i2s`, `esp_driver_i2c`, `esp_http_client` and `esp_codec_dev` components.
 
-```c
-mic ---> codec_chip ---> i2s_stream ---> http_stream >>>> [Wi-Fi] >>>> http_server ---> wav_file
+The pipeline of this implementation is:
+
+```text
+mic ---> ES8388 ADC ---> I2S RX ---> chunked HTTP POST >>>> [Wi-Fi] >>>> http_server ---> wav_file
 ```
 
 
@@ -22,7 +27,9 @@ mic ---> codec_chip ---> i2s_stream ---> http_stream >>>> [Wi-Fi] >>>> http_serv
 
 #### Hardware Required
 
-This example runs on the boards that are marked with a green checkbox in the [table](../../README.md#compatibility-of-examples-with-espressif-audio-boards). Please remember to select the board in menuconfig as discussed in Section [Configuration](#configuration) below.
+This port targets the **ESP32-Lyrat V4.3** audio board (ES8388 codec). The board
+pins are defined at the top of [`main/record_raw_http.c`](main/record_raw_http.c);
+change them there if you use a different board.
 
 
 ## Build and Flash
@@ -30,18 +37,13 @@ This example runs on the boards that are marked with a green checkbox in the [ta
 
 ### Default IDF Branch
 
-This example supports IDF release/v5.0 and later branches. By default, it runs on ADF's built-in branch `$ADF_PATH/esp-idf`.
+ESP-IDF **v6.1.1** (or another v6.x release). ESP-ADF is not required and
+`ADF_PATH` is no longer used.
 
 
 ### Configuration
 
-The default board for this example is `ESP32-Lyrat V4.3`, if you need to run this example on other development boards, select the board in menuconfig, such as `ESP32-Lyrat-Mini V1.1`.
-
-```c
-menuconfig > Audio HAL > ESP32-Lyrat-Mini V1.1
-```
-
-Configure the Wi-Fi connection information first. Go to `menuconfig> Example Configuration` and fill in the `Wi-Fi SSID` and `Wi-Fi Password`.
+Configure the Wi-Fi connection information first. Go to `menuconfig > Example Configuration` and fill in the `Wi-Fi SSID` and `Wi-Fi Password`.
 
 ```c
 menuconfig > Example Configuration > (myssid) WiFi SSID > (myssid) WiFi Password
@@ -59,12 +61,13 @@ menuconfig > Example Configuration > (http://192.168.5.72:8000/upload) Server UR
 Build the project and flash it to the board, then run monitor tool to view serial output (replace `PORT` with your board's serial port name):
 
 ```
+idf.py build
 idf.py -p PORT flash monitor
 ```
 
 To exit the serial monitor, type ``Ctrl-]``.
 
-See [ESP-IDF Programming Guide](https://docs.espressif.com/projects/esp-idf/en/release-v5.3/esp32/index.html) for full steps to configure and build an ESP-IDF project.
+See [ESP-IDF Programming Guide](https://docs.espressif.com/projects/esp-idf/en/release-v6.1/esp32/index.html) for full steps to configure and build an ESP-IDF project.
 
 
 ## How to Use the Example
@@ -72,11 +75,11 @@ See [ESP-IDF Programming Guide](https://docs.espressif.com/projects/esp-idf/en/r
 
 ### Example Functionality
 
-- Fist of all, run a Python script with python 2.7. The development board and HTTP server should be connected to the same Wi-Fi network.
+- Fist of all, run the Python script. The development board and HTTP server should be connected to the same Wi-Fi network.
 -The script server.py is in the root directory of this example, and make sure that this directory is writable. Then, run `python server.py`, and the log is as follows:
 
 ```c
-python2 server.py
+python server.py
 Serving HTTP on 192.168.5.72 port 8000
 ```
 
@@ -143,35 +146,17 @@ W (14967) AUDIO_PIPELINE: Without wait stop, st:1
 - The log on the HTTP server is as follows:
 
 ```c
-python2 server.py
+python server.py
 Serving HTTP on 192.168.5.72 port 8000
-Audio information, sample rates: 16000, bits: 16, channel(s): 2
+Audio information, sample rates: 16000, bits: 16, channel(s): 1
 Total bytes received: 141312
 192.168.5.187 - - [18/Sep/2021 15:04:20] "POST /upload HTTP/1.1" 200 -
 ```
 
-- Finally, press the [Mode] key to exit the example.
+- Finally, press the [Mode] key to restart the example.
 
 ```c
-W (197635) REC_RAW_HTTP: [ * ] [Set] input key event, exit the demo ...
-I (197635) REC_RAW_HTTP: [ 5 ] Stop audio_pipeline
-W (197635) AUDIO_PIPELINE: Without stop, st:1
-W (197635) AUDIO_PIPELINE: Without wait stop, st:1
-W (197645) AUDIO_ELEMENT: [i2s] Element has not create when AUDIO_ELEMENT_TERMINATE
-W (197655) AUDIO_ELEMENT: [http] Element has not create when AUDIO_ELEMENT_TERMINATE
-W (197655) AUDIO_PIPELINE: There are no listener registered
-W (197675) AUDIO_PIPELINE: There are no listener registered
-W (197675) AUDIO_ELEMENT: [http] Element has not create when AUDIO_ELEMENT_TERMINATE
-W (197685) AUDIO_ELEMENT: [i2s] Element has not create when AUDIO_ELEMENT_TERMINATE
-I (197695) wifi:state: run -> init (0)
-I (197695) wifi:pm stop, total sleep time: 186442255 us / 194856817 us
-
-I (197695) wifi:new:<11,0>, old:<11,0>, ap:<255,255>, sta:<11,0>, prof:1
-W (197705) PERIPH_WIFI: Wi-Fi disconnected from SSID esp32, auto-reconnect disabled, reconnect after 1000 ms
-I (197715) wifi:flush txq
-I (197715) wifi:stop sw txq
-I (197725) wifi:lmac stop hw txq
-I (197725) wifi:Deinit lldesc rx mblock:10
+I (xxxxx) REC_RAW_HTTP: Mode button pressed, restarting...
 ```
 
 
@@ -257,9 +242,9 @@ I (197725) wifi:Deinit lldesc rx mblock:10
 The complete log on the HTTP server is as follows:
 
 ```c
-python2 server.py
+python server.py
 Serving HTTP on 192.168.5.72 port 8000
-Audio information, sample rates: 16000, bits: 16, channel(s): 2
+Audio information, sample rates: 16000, bits: 16, channel(s): 1
 Total bytes received: 141312
 192.168.5.187 - - [18/Sep/2021 15:04:20] "POST /upload HTTP/1.1" 200 -
 ```
@@ -280,6 +265,6 @@ If your development board cannot upload the voice to the HTTP server, please che
 Please use the following feedback channels:
 
 * For technical queries, go to the [esp32.com](https://esp32.com/viewforum.php?f=20) forum
-* For a feature request or bug report, create a [GitHub issue](https://github.com/espressif/esp-adf/issues)
+* For a feature request or bug report, create a [GitHub issue](https://github.com/espressif/esp-idf/issues)
 
 We will get back to you as soon as possible.
