@@ -1,170 +1,95 @@
-# Record and Upload WAV Files to HTTP Server
+# Two-Microphone Acoustic Bearing (ESP32-S3)
 
-- [中文版本](./README_CN.md)
+Two analog MEMS microphones (**ICS-40212 + preamp**) are sampled on the
+ESP32-S3 internal ADC. The firmware estimates the **TDOA** between the two
+channels and prints the bearing in the serial terminal.
 
+The processing follows the notebooks:
 
-## Example Brief
+- 4th-order Butterworth band-pass, **800–2000 Hz**
+- Hann-windowed **GCC-PHAT**, 1 % magnitude floor
+- parabolic interpolation of the correlation peak
+- TDOA → angle for a linear two-mic array
 
-This example demonstrates the process of using HTTP stream to upload voice data to an HTTP server created by Python and saving it as a WAV file.
-
-After the development board and HTTP server are running correctly, press the REC button (the BOOT button, GPIO0, by default) to record and upload the voice data to the HTTP server via HTTP streaming, and release the key to stop the recording. At the same time, the HTTP server on the PC side writes the received data into the WAV file and name it after the receiving time.
-
-> **Note:** This project is a native **ESP-IDF v6.1.1** application that uses the
-> **ESP32-S3 internal ADC** for the microphone. ESP-ADF, the ES8388 codec and I2S are
-> not used. The ADC continuous (DMA) driver samples at 32 kHz and the firmware
-> decimates to 16 kHz mono 16-bit PCM before the chunked HTTP upload.
-
-The pipeline of this implementation is:
+## Hardware
 
 ```text
-analog mic ---> ESP32-S3 ADC1 (GPIO1) ---> 32 kHz DMA ---> decimate to 16 kHz ---> chunked HTTP POST ---> http_server ---> wav_file
+mic0 (ICS-40212) -> preamp -> GPIO1 (ADC1_CH0)
+mic1 (ICS-40212) -> preamp -> GPIO2 (ADC1_CH1)
+
+<---------- 20 cm ---------->
 ```
 
-
-## Environment Setup
-
-
-#### Hardware Required
-
-Connect an analog microphone module with a biased/AC-coupled output (for example
-MAX9814 or MAX4466) to a free ADC1 pin:
+Both preamps are identical, run from 3.3 V, and have a 1.65 V output bias.
+A suitable preamp is a TLV9061 non-inverting stage:
 
 ```text
-mic module VCC -> 3.3 V
-mic module GND -> GND
-mic module OUT -> GPIO1 (ADC1_CH0)
+ICS-40212 OUT -- C 2.2uF -- +IN
+                            |
+                        R 100k
+                            |
+                     1.65 V bias -- 100nF -- GND
+                            |
+                        R 100k
+                            |
+                           GND
+-IN -- R 1k -- C 10uF -- GND
+-IN -- R 100k -- OUT
+OUT -- R 1k --+-- GPIO1 / GPIO2
+              |
+            10nF
+              |
+             GND
 ```
 
-The default input is **GPIO1 / ADC1_CH0** with 12 dB attenuation (~0-3.1 V
-range). Do not exceed 3.3 V on the pin. Select the ADC pin in
-`menuconfig > Example Configuration > Microphone ADC1 channel`:
+Gain is `1 + 100k/1k = 101`. Use 68k instead of 100k in the feedback if loud
+sounds clip.
 
-```text
-0=GPIO1   1=GPIO2   2=GPIO3   3=GPIO4   4=GPIO5
-5=GPIO6   6=GPIO7   7=GPIO8   8=GPIO9   9=GPIO10
-```
+## Build and flash
 
-A bare electret capsule needs its own bias resistor and coupling capacitor; a
-ready-made mic module is easier.
-
-> On the ESP32-S3, GPIO1 is a free ADC1 pin on most development boards. Avoid
-> GPIO0 (BOOT), GPIO19/20 (USB), and the strapping pins when choosing the mic pin.
-
-The record button is **GPIO0 (the BOOT button)** by default, active low. If your
-board has a dedicated REC button, change `REC_BUTTON_GPIO` under
-`menuconfig > Example Configuration`. GPIO0 has an internal pull-up; if you
-select another button pin, check whether it needs an external pull-up.
-
-
-## Build and Flash
-
-
-### Default IDF Branch
-
-ESP-IDF **v6.1.1** (or another v6.x release). ESP-ADF is not required and
-`ADF_PATH` is no longer used.
-
-
-### Configuration
-
-Configure the Wi-Fi connection information first. Go to `menuconfig > Example Configuration` and fill in the `Wi-Fi SSID` and `Wi-Fi Password`.
-
-```c
-menuconfig > Example Configuration > (myssid) WiFi SSID > (myssid) WiFi Password
-```
-
-Then, configure the URI of the HTTP server on the PC. Please make sure that the development board and the HTTP server are in the same Wi-Fi local area network (LAN). For example, if the LAN IP address of the HTTP server is `192.168.5.72`, go to `menuconfig> Example Configuration` and configure the URI as `http://192.168.5.72:8000/upload`.
-
-```c
-menuconfig > Example Configuration > (http://192.168.5.72:8000/upload) Server URL to send data
-```
-
-
-### Build and Flash
-
-Build the project and flash it to the board, then run monitor tool to view serial output (replace `PORT` with your board's serial port name):
-
-```
+```bash
+idf.py menuconfig
+# Two-microphone bearing -> MIC0/MIC1 channels, spacing, TDOA offset
 idf.py build
-idf.py -p PORT flash monitor
+idf.py -p /dev/ttyACM0 flash monitor
 ```
 
-To exit the serial monitor, type ``Ctrl-]``.
+On this board the USB port is `/dev/ttyACM0` (ESP32-S3 USB-Serial/JTAG).
 
-See [ESP-IDF Programming Guide](https://docs.espressif.com/projects/esp-idf/en/release-v6.1/esp32/index.html) for full steps to configure and build an ESP-IDF project.
-
-
-## How to Use the Example
-
-
-### Example Functionality
-
-- Fist of all, run the Python script. The development board and HTTP server should be connected to the same Wi-Fi network.
--The script server.py is in the root directory of this example, and make sure that this directory is writable. Then, run `python server.py`, and the log is as follows:
-
-```c
-python server.py
-Serving HTTP on 192.168.5.72 port 8000
-```
-
-- After the example starts running, it will connect to Wi-Fi first. After a successful connection, press the [Rec] key to record, and the recorded voice will be uploaded to the directory of the HTTP server. The file is named after the time and date of uploading, the audio sampling rate, and the number of channels, which are separated by underscores, such as `20210918T070420Z_16000_16_2.wav`.
-
-- The board connects to Wi-Fi and then waits for the [Rec] button:
+## Terminal output
 
 ```text
-I (xxx) REC_RAW_HTTP: Got IP: 192.168.2.45
-I (xxx) REC_RAW_HTTP: Wi-Fi connected
-I (xxx) REC_RAW_HTTP: Mic input: ADC1 channel 0, 16000 Hz mono
-I (xxx) REC_RAW_HTTP: REC button: GPIO0 (active low)
-I (xxx) REC_RAW_HTTP: Press the [Rec]/BOOT button to record, release it to upload
-I (xxx) REC_RAW_HTTP: Recording...
-I (xxx) REC_RAW_HTTP: Upload complete: 141312 bytes, HTTP status 200
+I (1217) BEARING: theta=  93.1 deg (mirror 266.9)  tau= +45.49 us  peak=  2.5  rms=  9/  2
 ```
 
+- `theta = 0°` points from **mic0 to mic1**
+- `theta = 90°` is broadside
+- `mirror = 360° - theta` is the unavoidable front/back ambiguity of a
+  two-microphone linear array
 
+## Calibration
 
-### Example Log
+The ADC scans the two channels sequentially, and the analog chains can have a
+small constant delay. Put a source exactly at **90°** (broadside), read the
+reported `tau`, and set `TDOA_OFFSET_US` to that value so broadside reads 0 µs.
 
-A typical log is as follows:
+## Offline WAV version
 
-```text
-I (xxx) REC_RAW_HTTP: Connecting to Wi-Fi SSID "myssid"...
-I (xxx) REC_RAW_HTTP: Got IP: 192.168.2.45
-I (xxx) REC_RAW_HTTP: Wi-Fi connected
-I (xxx) REC_RAW_HTTP: Mic input: ADC1 channel 0, 16000 Hz mono
-I (xxx) REC_RAW_HTTP: REC button: GPIO0 (active low)
-I (xxx) REC_RAW_HTTP: Press the [Rec]/BOOT button to record, release it to upload
-I (xxx) REC_RAW_HTTP: Recording...
-I (xxx) REC_RAW_HTTP: Upload complete: 141312 bytes, HTTP status 200
-I (xxx) REC_RAW_HTTP: Ready
+The same algorithm is available on the PC for an audio file:
+
+```bash
+python3 bearing_offline.py recording.wav            # stereo: ch0, ch1
+python3 bearing_offline.py mic0.wav mic1.wav        # two mono files
+python3 bearing_offline.py recording.wav --spacing 0.20 --offset-us 0
 ```
 
-The complete log on the HTTP server is as follows:
+It prints one line per 4096-sample window.
 
-```c
-python server.py
-Serving HTTP on 192.168.5.72 port 8000
-Audio information, sample rates: 16000, bits: 16, channel(s): 1
-Total bytes received: 141312
-192.168.5.187 - - [18/Sep/2021 15:04:20] "POST /upload HTTP/1.1" 200 -
-```
+## Notes
 
-
-## Troubleshooting
-
-If your development board cannot upload the voice to the HTTP server, please check the following configuration:
-1. Whether the Wi-Fi configuration of the development board is correct.
-2. Whether the development board has been connected to Wi-Fi and obtained the IP address successfully.
-3. Whether the HTTP script URI on the server side is correctly configured.
-4. Whether the HTTP script on the server side is running correctly.
-5. Whether the development board and HTTP server are in the same Wi-Fi network.
-
-
-## Technical Support and Feedback
-
-Please use the following feedback channels:
-
-* For technical queries, go to the [esp32.com](https://esp32.com/viewforum.php?f=20) forum
-* For a feature request or bug report, create a [GitHub issue](https://github.com/espressif/esp-idf/issues)
-
-We will get back to you as soon as possible.
+- This build is **bearing-only**; the previous Wi-Fi/WAV upload path is not
+  included.
+- `CONFIG_MIC_SPACING_MM` defaults to **200 mm**.
+- The ADC runs at **80 kHz total = 40 kHz per microphone**.
+- GPIO1/GPIO2 are ADC1 channels 0/1 on the ESP32-S3. Avoid GPIO0 (BOOT),
+  GPIO19/20 (USB), and strapping pins when changing pins.

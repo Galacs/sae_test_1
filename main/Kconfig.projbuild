@@ -1,47 +1,36 @@
-menu "Example Configuration"
+menu "Two-microphone bearing"
 
-config WIFI_SSID
-    string "WiFi SSID"
-	default "myssid"
-	help
-		SSID (network name) for the example to connect to.
-
-config WIFI_PASSWORD
-    string "WiFi Password"
-	default "myssid"
-	help
-		WiFi password (WPA or WPA2) for the example to use.
-
-		Can be left blank if the network has no security set.
-
-config SERVER_URI
-    string "Server URL to send data"
-    default "http://192.168.0.248:8000/upload"
-    help
-        Server URL to send data
-
-config MIC_ADC_CHANNEL
-    int "Microphone ADC1 channel (ESP32-S3)"
+config MIC0_ADC_CHANNEL
+    int "Microphone 0 ADC1 channel"
     default 0
     range 0 9
     help
-        ESP32-S3 ADC1 channel connected to the analog microphone output:
-          0 = GPIO1, 1 = GPIO2, 2 = GPIO3, 3 = GPIO4, 4 = GPIO5,
-          5 = GPIO6, 6 = GPIO7, 7 = GPIO8, 8 = GPIO9, 9 = GPIO10.
+        ADC1 channel for microphone 0. On ESP32-S3:
+        0=GPIO1, 1=GPIO2, 2=GPIO3, 3=GPIO4, 4=GPIO5,
+        5=GPIO6, 6=GPIO7, 7=GPIO8, 8=GPIO9, 9=GPIO10.
 
-        The default, channel 0, is GPIO1. Avoid GPIO0 (BOOT), GPIO19/20
-        (USB) and the strapping pins when choosing another pin.
-
-config REC_BUTTON_GPIO
-    int "REC button GPIO (active low)"
-    default 0
-    range 0 39
+config MIC1_ADC_CHANNEL
+    int "Microphone 1 ADC1 channel"
+    default 1
+    range 0 9
     help
-        GPIO connected to the record button. The button must pull the pin to GND.
-        The default, GPIO0, is the BOOT button on most ESP32 development boards
-        and has an internal pull-up.
+        ADC1 channel for microphone 1 (20 cm from microphone 0).
+        Must be different from microphone 0.
 
-        Note: GPIO34-39 are input-only and have no internal pull-up/pull-down.
-        If you select one of those pins, an external pull-up resistor is required.
+config MIC_SPACING_MM
+    int "Microphone spacing (mm)"
+    default 200
+    range 10 1000
+    help
+        Distance between the two microphones in millimetres.
+
+config TDOA_OFFSET_US
+    int "TDOA calibration offset (us)"
+    default 0
+    range -2000 2000
+    help
+        Constant delay added by the ADC channel scan order and the analog
+        chain. Put a source exactly at 90 degrees (broadside), observe the
+        reported tau, and set this to that value so tau reads 0.
 
 endmenu
