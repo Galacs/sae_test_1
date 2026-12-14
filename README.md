@@ -7,7 +7,7 @@
 
 This example demonstrates the process of using HTTP stream to upload voice data to an HTTP server created by Python and saving it as a WAV file.
 
-After the development board and HTTP server are running correctly, press the [Rec] key on the audio board to record and upload the voice data to the HTTP server via HTTP streaming, and release the key to stop the recording. At the same time, the HTTP server on the PC side writes the received data into the WAV file and name it after the receiving time.
+After the development board and HTTP server are running correctly, press the REC button (the BOOT button, GPIO0, by default) to record and upload the voice data to the HTTP server via HTTP streaming, and release the key to stop the recording. At the same time, the HTTP server on the PC side writes the received data into the WAV file and name it after the receiving time.
 
 > **Note:** This project is a native **ESP-IDF v6.1.1** application that uses the
 > **ESP32 internal ADC** for the microphone. ESP-ADF, the ES8388 codec and I2S are
@@ -36,14 +36,25 @@ mic module OUT -> GPIO34 (ADC1_CH6)
 ```
 
 The default input is **GPIO34 / ADC1_CH6** with 12 dB attenuation (~0-3.1 V
-range). Do not exceed 3.3 V on the pin. To use GPIO35 instead, change
-`MIC_ADC_CHANNEL` to `ADC_CHANNEL_7` at the top of
-[`main/record_raw_http.c`](main/record_raw_http.c). A bare electret capsule needs
-its own bias resistor and coupling capacitor; a ready-made mic module is easier.
+range). Do not exceed 3.3 V on the pin. Select the ADC pin in
+`menuconfig > Example Configuration > Microphone ADC1 channel`:
+
+```text
+0=GPIO36  1=GPIO37  2=GPIO38  3=GPIO39
+4=GPIO32  5=GPIO33  6=GPIO34  7=GPIO35
+```
+
+A bare electret capsule needs its own bias resistor and coupling capacitor; a
+ready-made mic module is easier.
 
 > The ESP32-Lyrat V4.3 uses GPIO34 for SD-card detect and routes its onboard
 > microphone through the ES8388 codec, so this internal-ADC build is intended for
 > a board where an analog mic output is wired directly to an ADC pin.
+
+The record button is **GPIO0 (the BOOT button)** by default, active low. If your
+board has a dedicated REC button, change `REC_BUTTON_GPIO` under
+`menuconfig > Example Configuration`. GPIO34-39 are input-only and have no
+internal pull-up, so they need an external pull-up resistor if used for a button.
 
 
 ## Build and Flash
@@ -104,17 +115,13 @@ Serving HTTP on 192.168.5.72 port 8000
 ```text
 I (xxx) REC_RAW_HTTP: Got IP: 192.168.2.45
 I (xxx) REC_RAW_HTTP: Wi-Fi connected
-I (xxx) REC_RAW_HTTP: Mic input: GPIO34 (ADC1 channel 6), 16000 Hz mono
-I (xxx) REC_RAW_HTTP: Press the [Rec] button to record, release it to upload
+I (xxx) REC_RAW_HTTP: Mic input: ADC1 channel 6, 16000 Hz mono
+I (xxx) REC_RAW_HTTP: REC button: GPIO0 (active low)
+I (xxx) REC_RAW_HTTP: Press the [Rec]/BOOT button to record, release it to upload
 I (xxx) REC_RAW_HTTP: Recording...
 I (xxx) REC_RAW_HTTP: Upload complete: 141312 bytes, HTTP status 200
 ```
 
-- Finally, press the [Mode] key to restart the example.
-
-```c
-I (xxxxx) REC_RAW_HTTP: Mode button pressed, restarting...
-```
 
 
 ### Example Log
@@ -125,8 +132,9 @@ A typical log is as follows:
 I (xxx) REC_RAW_HTTP: Connecting to Wi-Fi SSID "myssid"...
 I (xxx) REC_RAW_HTTP: Got IP: 192.168.2.45
 I (xxx) REC_RAW_HTTP: Wi-Fi connected
-I (xxx) REC_RAW_HTTP: Mic input: GPIO34 (ADC1 channel 6), 16000 Hz mono
-I (xxx) REC_RAW_HTTP: Press the [Rec] button to record, release it to upload
+I (xxx) REC_RAW_HTTP: Mic input: ADC1 channel 6, 16000 Hz mono
+I (xxx) REC_RAW_HTTP: REC button: GPIO0 (active low)
+I (xxx) REC_RAW_HTTP: Press the [Rec]/BOOT button to record, release it to upload
 I (xxx) REC_RAW_HTTP: Recording...
 I (xxx) REC_RAW_HTTP: Upload complete: 141312 bytes, HTTP status 200
 I (xxx) REC_RAW_HTTP: Ready

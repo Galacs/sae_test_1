@@ -8,7 +8,7 @@
 
 本例程演示了使用 HTTP 流上传语音数据到 Python 创建的 HTTP 服务器并保存为 WAV 文件的过程。
 
-开发板和 HTTP 服务器正确运行后，当按下音频板上的 [Rec] 按键时，将录制语音数据并通过 HTTP 流上传数据到 HTTP 服务器，当释放 [Rec] 按键时，停止录音。同时 PC 端 HTTP 服务器将收到的数据写入以接收时间为名称的 WAV 文件中。
+开发板和 HTTP 服务器正确运行后，当按下 REC 按键（默认是 BOOT 按键，GPIO0）时，将录制语音数据并通过 HTTP 流上传数据到 HTTP 服务器，当释放 [Rec] 按键时，停止录音。同时 PC 端 HTTP 服务器将收到的数据写入以接收时间为名称的 WAV 文件中。
 
 > **注意：** 本例程是原生 **ESP-IDF v6.1.1** 应用，使用 **ESP32 内部 ADC** 采集麦克风，
 > 不再使用 ESP-ADF、ES8388 编解码器和 I2S。ADC 连续（DMA）驱动以 32 kHz 采样，
@@ -35,12 +35,21 @@
 ```
 
 默认输入为 **GPIO34 / ADC1_CH6**，12 dB 衰减（约 0–3.1 V 输入范围）。请勿让引脚电压超过 3.3 V。
-如需改用 GPIO35，请将 [`main/record_raw_http.c`](main/record_raw_http.c) 顶部的
-`MIC_ADC_CHANNEL` 改为 `ADC_CHANNEL_7`。裸驻极体麦克风需要额外的偏置电阻和耦合电容，
-建议直接使用现成的麦克风模块。
+可在 `menuconfig > Example Configuration > Microphone ADC1 channel` 中选择 ADC 引脚：
+
+```text
+0=GPIO36  1=GPIO37  2=GPIO38  3=GPIO39
+4=GPIO32  5=GPIO33  6=GPIO34  7=GPIO35
+```
+
+裸驻极体麦克风需要额外的偏置电阻和耦合电容，建议直接使用现成的麦克风模块。
 
 > ESP32-Lyrat V4.3 的 GPIO34 被用作 SD 卡检测，板载麦克风也经过 ES8388 编解码器，
 > 因此本内部 ADC 版本适用于将模拟麦克风输出直接接到 ADC 引脚的自定义板。
+
+REC 按键默认使用 **GPIO0（BOOT 按键）**，低电平有效。如果开发板上有专用的 REC 按键，
+可在 `menuconfig > Example Configuration` 中修改 `REC_BUTTON_GPIO`。
+GPIO34–39 仅支持输入且没有内部上拉，如用作按键引脚需要外接上拉电阻。
 
 
 ## 编译和下载
@@ -100,17 +109,13 @@ Serving HTTP on 192.168.5.72 port 8000
 ```text
 I (xxx) REC_RAW_HTTP: Got IP: 192.168.2.45
 I (xxx) REC_RAW_HTTP: Wi-Fi connected
-I (xxx) REC_RAW_HTTP: Mic input: GPIO34 (ADC1 channel 6), 16000 Hz mono
-I (xxx) REC_RAW_HTTP: Press the [Rec] button to record, release it to upload
+I (xxx) REC_RAW_HTTP: Mic input: ADC1 channel 6, 16000 Hz mono
+I (xxx) REC_RAW_HTTP: REC button: GPIO0 (active low)
+I (xxx) REC_RAW_HTTP: Press the [Rec]/BOOT button to record, release it to upload
 I (xxx) REC_RAW_HTTP: Recording...
 I (xxx) REC_RAW_HTTP: Upload complete: 141312 bytes, HTTP status 200
 ```
 
-- 最后按 [Mode] 键可重启例程。
-
-```text
-I (xxx) REC_RAW_HTTP: Mode button pressed, restarting...
-```
 
 
 ### 日志输出
@@ -121,8 +126,9 @@ I (xxx) REC_RAW_HTTP: Mode button pressed, restarting...
 I (xxx) REC_RAW_HTTP: Connecting to Wi-Fi SSID "myssid"...
 I (xxx) REC_RAW_HTTP: Got IP: 192.168.2.45
 I (xxx) REC_RAW_HTTP: Wi-Fi connected
-I (xxx) REC_RAW_HTTP: Mic input: GPIO34 (ADC1 channel 6), 16000 Hz mono
-I (xxx) REC_RAW_HTTP: Press the [Rec] button to record, release it to upload
+I (xxx) REC_RAW_HTTP: Mic input: ADC1 channel 6, 16000 Hz mono
+I (xxx) REC_RAW_HTTP: REC button: GPIO0 (active low)
+I (xxx) REC_RAW_HTTP: Press the [Rec]/BOOT button to record, release it to upload
 I (xxx) REC_RAW_HTTP: Recording...
 I (xxx) REC_RAW_HTTP: Upload complete: 141312 bytes, HTTP status 200
 I (xxx) REC_RAW_HTTP: Ready

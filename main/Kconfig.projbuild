@@ -20,5 +20,28 @@ config SERVER_URI
     help
         Server URL to send data
 
+config MIC_ADC_CHANNEL
+    int "Microphone ADC1 channel"
+    default 6
+    range 0 7
+    help
+        ADC1 channel connected to the analog microphone output:
+          0 = GPIO36, 1 = GPIO37, 2 = GPIO38, 3 = GPIO39,
+          4 = GPIO32, 5 = GPIO33, 6 = GPIO34, 7 = GPIO35.
+
+        GPIO34 and GPIO35 are input-only and have no internal pull-up.
+        The default, channel 6, is GPIO34.
+
+config REC_BUTTON_GPIO
+    int "REC button GPIO (active low)"
+    default 0
+    range 0 39
+    help
+        GPIO connected to the record button. The button must pull the pin to GND.
+        The default, GPIO0, is the BOOT button on most ESP32 development boards
+        and has an internal pull-up.
+
+        Note: GPIO34-39 are input-only and have no internal pull-up/pull-down.
+        If you select one of those pins, an external pull-up resistor is required.
 
 endmenu

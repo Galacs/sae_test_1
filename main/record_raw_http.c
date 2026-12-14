@@ -43,10 +43,12 @@ static const char *TAG = "REC_RAW_HTTP";
 
 /* ---- Microphone / ADC configuration ------------------------------------ */
 
-/* ADC1 channel 6 is GPIO34 on the ESP32.  For GPIO35 use ADC_CHANNEL_7. */
-#define MIC_ADC_CHANNEL     ADC_CHANNEL_6
+/* ADC1 channel -> GPIO mapping on ESP32:
+ * 0=GPIO36, 1=GPIO37, 2=GPIO38, 3=GPIO39,
+ * 4=GPIO32, 5=GPIO33, 6=GPIO34, 7=GPIO35. */
+#define MIC_ADC_CHANNEL     ((adc_channel_t)CONFIG_MIC_ADC_CHANNEL)
 #define MIC_ADC_ATTEN       ADC_ATTEN_DB_12     /* ~0 - 3.1 V input range */
-#define MIC_ADC_GAIN        2                   /* software gain */
+#define MIC_ADC_GAIN        1                   /* external preamp provides gain */
 
 /* The ESP32 ADC DMA minimum rate is 20 kHz, so sample at 32 kHz and
  * decimate by 2 to produce 16 kHz audio. */
@@ -62,8 +64,10 @@ static const char *TAG = "REC_RAW_HTTP";
 #define ADC_MAX_SAMPLES     (ADC_FRAME_BYTES / SOC_ADC_DIGI_RESULT_BYTES)
 #define PCM_MAX_SAMPLES     (ADC_MAX_SAMPLES / ADC_DECIMATION)
 
-#define BUTTON_REC_GPIO     GPIO_NUM_36
-#define BUTTON_MODE_GPIO    GPIO_NUM_39
+/* Active-low record button.  GPIO0 is the BOOT button on most ESP32
+ * development boards and has an internal pull-up.  Change REC_BUTTON_GPIO
+ * in menuconfig if your board has a dedicated REC button. */
+#define BUTTON_REC_GPIO     ((gpio_num_t)CONFIG_REC_BUTTON_GPIO)
 
 static EventGroupHandle_t s_wifi_events;
 #define WIFI_CONNECTED_BIT  BIT0
@@ -121,9 +125,9 @@ static void wifi_init_sta(void)
 static void button_init(void)
 {
     gpio_config_t io = {
-        .pin_bit_mask = (1ULL << BUTTON_REC_GPIO) | (1ULL << BUTTON_MODE_GPIO),
+        .pin_bit_mask = 1ULL << BUTTON_REC_GPIO,
         .mode = GPIO_MODE_INPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
     };
@@ -299,13 +303,18 @@ void app_main(void)
 
     ESP_LOGI(TAG, "Mic input: ADC1 channel %d, %d Hz mono",
              MIC_ADC_CHANNEL, AUDIO_SAMPLE_RATE);
-    ESP_LOGI(TAG, "Press the [Rec] button to record, release it to upload");
+    ESP_LOGI(TAG, "REC button: GPIO%d (active low), level=%d",
+             BUTTON_REC_GPIO, gpio_get_level(BUTTON_REC_GPIO));
+    ESP_LOGI(TAG, "Press the [Rec]/BOOT button to record, release it to upload");
+
+    /* If the button is already low at boot (for example because the USB-UART
+     * auto-reset circuit holds GPIO0 low), wait for it to be released before
+     * arming the record loop. */
+    while (gpio_get_level(BUTTON_REC_GPIO) == 0) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
 
     while (true) {
-        if (gpio_get_level(BUTTON_MODE_GPIO) == 0) {
-            ESP_LOGI(TAG, "Mode button pressed, restarting...");
-            esp_restart();
-        }
         if (!rec_pressed()) {
             vTaskDelay(pdMS_TO_TICKS(20));
             continue;
