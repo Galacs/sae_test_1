@@ -17,7 +17,7 @@
 本例程的完整数据流如下：
 
 ```text
-模拟麦克风 ---> ESP32 ADC1 (GPIO34) ---> 32 kHz DMA ---> 抽取为 16 kHz ---> 分块 HTTP POST ---> http_server ---> wav_file
+模拟麦克风 ---> ESP32-S3 ADC1 (GPIO1) ---> 32 kHz DMA ---> 抽取为 16 kHz ---> 分块 HTTP POST ---> http_server ---> wav_file
 ```
 
 
@@ -31,25 +31,25 @@
 ```text
 麦克风模块 VCC -> 3.3 V
 麦克风模块 GND -> GND
-麦克风模块 OUT -> GPIO34 (ADC1_CH6)
+麦克风模块 OUT -> GPIO1 (ADC1_CH0)
 ```
 
-默认输入为 **GPIO34 / ADC1_CH6**，12 dB 衰减（约 0–3.1 V 输入范围）。请勿让引脚电压超过 3.3 V。
+默认输入为 **GPIO1 / ADC1_CH0**，12 dB 衰减（约 0–3.1 V 输入范围）。请勿让引脚电压超过 3.3 V。
 可在 `menuconfig > Example Configuration > Microphone ADC1 channel` 中选择 ADC 引脚：
 
 ```text
-0=GPIO36  1=GPIO37  2=GPIO38  3=GPIO39
-4=GPIO32  5=GPIO33  6=GPIO34  7=GPIO35
+0=GPIO1   1=GPIO2   2=GPIO3   3=GPIO4   4=GPIO5
+5=GPIO6   6=GPIO7   7=GPIO8   8=GPIO9   9=GPIO10
 ```
 
 裸驻极体麦克风需要额外的偏置电阻和耦合电容，建议直接使用现成的麦克风模块。
 
-> ESP32-Lyrat V4.3 的 GPIO34 被用作 SD 卡检测，板载麦克风也经过 ES8388 编解码器，
-> 因此本内部 ADC 版本适用于将模拟麦克风输出直接接到 ADC 引脚的自定义板。
+> ESP32-S3 上 GPIO1 通常是可用的 ADC1 引脚。选择麦克风引脚时请避开 GPIO0（BOOT）、
+> GPIO19/20（USB）以及启动 strapping 引脚。
 
 REC 按键默认使用 **GPIO0（BOOT 按键）**，低电平有效。如果开发板上有专用的 REC 按键，
 可在 `menuconfig > Example Configuration` 中修改 `REC_BUTTON_GPIO`。
-GPIO34–39 仅支持输入且没有内部上拉，如用作按键引脚需要外接上拉电阻。
+GPIO0 带内部上拉；如果选择其他按键引脚，请确认是否需要外接上拉电阻。
 
 
 ## 编译和下载
@@ -109,7 +109,7 @@ Serving HTTP on 192.168.5.72 port 8000
 ```text
 I (xxx) REC_RAW_HTTP: Got IP: 192.168.2.45
 I (xxx) REC_RAW_HTTP: Wi-Fi connected
-I (xxx) REC_RAW_HTTP: Mic input: ADC1 channel 6, 16000 Hz mono
+I (xxx) REC_RAW_HTTP: Mic input: ADC1 channel 0, 16000 Hz mono
 I (xxx) REC_RAW_HTTP: REC button: GPIO0 (active low)
 I (xxx) REC_RAW_HTTP: Press the [Rec]/BOOT button to record, release it to upload
 I (xxx) REC_RAW_HTTP: Recording...
@@ -126,7 +126,7 @@ I (xxx) REC_RAW_HTTP: Upload complete: 141312 bytes, HTTP status 200
 I (xxx) REC_RAW_HTTP: Connecting to Wi-Fi SSID "myssid"...
 I (xxx) REC_RAW_HTTP: Got IP: 192.168.2.45
 I (xxx) REC_RAW_HTTP: Wi-Fi connected
-I (xxx) REC_RAW_HTTP: Mic input: ADC1 channel 6, 16000 Hz mono
+I (xxx) REC_RAW_HTTP: Mic input: ADC1 channel 0, 16000 Hz mono
 I (xxx) REC_RAW_HTTP: REC button: GPIO0 (active low)
 I (xxx) REC_RAW_HTTP: Press the [Rec]/BOOT button to record, release it to upload
 I (xxx) REC_RAW_HTTP: Recording...

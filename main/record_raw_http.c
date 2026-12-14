@@ -6,7 +6,7 @@
  * averaged and decimated to 16 kHz mono 16-bit PCM.
  *
  * Wiring (default):
- *   mic module OUT -> GPIO34 (ADC1_CH6)
+ *   mic module OUT -> GPIO1 (ADC1_CH0)
  *   mic module VCC -> 3.3 V
  *   mic module GND -> GND
  * Use a microphone module with a biased/AC-coupled output (e.g. MAX9814 or
@@ -20,6 +20,7 @@
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "freertos/FreeRTOS.h"
@@ -32,6 +33,7 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "nvs_flash.h"
 
@@ -43,9 +45,9 @@ static const char *TAG = "REC_RAW_HTTP";
 
 /* ---- Microphone / ADC configuration ------------------------------------ */
 
-/* ADC1 channel -> GPIO mapping on ESP32:
- * 0=GPIO36, 1=GPIO37, 2=GPIO38, 3=GPIO39,
- * 4=GPIO32, 5=GPIO33, 6=GPIO34, 7=GPIO35. */
+/* ESP32-S3 ADC1 channel -> GPIO mapping:
+ * 0=GPIO1, 1=GPIO2, 2=GPIO3, 3=GPIO4, 4=GPIO5,
+ * 5=GPIO6, 6=GPIO7, 7=GPIO8, 8=GPIO9, 9=GPIO10. */
 #define MIC_ADC_CHANNEL     ((adc_channel_t)CONFIG_MIC_ADC_CHANNEL)
 #define MIC_ADC_ATTEN       ADC_ATTEN_DB_12     /* ~0 - 3.1 V input range */
 #define MIC_ADC_GAIN        1                   /* external preamp provides gain */
@@ -71,23 +73,92 @@ static const char *TAG = "REC_RAW_HTTP";
 
 static EventGroupHandle_t s_wifi_events;
 #define WIFI_CONNECTED_BIT  BIT0
+#define WIFI_STARTED_BIT    BIT1
+
+static esp_timer_handle_t s_reconnect_timer;
 
 static adc_continuous_handle_t s_adc;
 static int32_t s_dc_offset = 2048 * 16;
 static int16_t s_pending_sample;
 static bool s_have_pending;
 
+static const char *wifi_reason_str(uint8_t reason)
+{
+    switch (reason) {
+        case WIFI_REASON_NO_AP_FOUND:
+            return "NO_AP_FOUND (SSID not visible on 2.4 GHz)";
+        case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
+            return "NO_AP_FOUND_W_COMPATIBLE_SECURITY";
+        case WIFI_REASON_AUTH_FAIL:
+            return "AUTH_FAIL (wrong password?)";
+        case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+            return "4WAY_HANDSHAKE_TIMEOUT (wrong password?)";
+        case WIFI_REASON_HANDSHAKE_TIMEOUT:
+            return "HANDSHAKE_TIMEOUT";
+        case WIFI_REASON_ASSOC_FAIL:
+            return "ASSOC_FAIL (AP refused association)";
+        case WIFI_REASON_CONNECTION_FAIL:
+            return "CONNECTION_FAIL";
+        default:
+            return "other";
+    }
+}
+
+static void wifi_reconnect_cb(void *arg)
+{
+    esp_wifi_connect();
+}
+
+static void wifi_scan_for_ssid(void)
+{
+    wifi_scan_config_t scan_cfg = {
+        .ssid = (uint8_t *)CONFIG_WIFI_SSID,
+        .show_hidden = true,
+    };
+    esp_err_t err = esp_wifi_scan_start(&scan_cfg, true);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Wi-Fi scan failed: %s", esp_err_to_name(err));
+        return;
+    }
+
+    uint16_t count = 0;
+    esp_wifi_scan_get_ap_num(&count);
+    ESP_LOGI(TAG, "Scan: %u AP(s) with SSID \"%s\"", count, CONFIG_WIFI_SSID);
+    if (count == 0) {
+        ESP_LOGW(TAG, "SSID not found on 2.4 GHz. On iPhone open Settings > "
+                      "Personal Hotspot and enable 'Maximize Compatibility', "
+                      "keep that screen open, and check 'Allow Others to Join'.");
+        return;
+    }
+
+    wifi_ap_record_t *ap = calloc(count, sizeof(*ap));
+    if (ap == NULL) {
+        return;
+    }
+    if (esp_wifi_scan_get_ap_records(&count, ap) == ESP_OK) {
+        for (uint16_t i = 0; i < count; i++) {
+            ESP_LOGI(TAG, "  AP %u: RSSI %d dBm, channel %u, auth %d",
+                     i, ap[i].rssi, ap[i].primary, ap[i].authmode);
+        }
+    }
+    free(ap);
+}
+
 static void wifi_event_handler(void *arg, esp_event_base_t event_base,
                                int32_t event_id, void *event_data)
 {
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
-        esp_wifi_connect();
+        xEventGroupSetBits(s_wifi_events, WIFI_STARTED_BIT);
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
-        ESP_LOGW(TAG, "Wi-Fi disconnected, reconnecting...");
-        esp_wifi_connect();
+        wifi_event_sta_disconnected_t *disc = (wifi_event_sta_disconnected_t *)event_data;
+        ESP_LOGW(TAG, "Wi-Fi disconnected: reason=%d (%s)",
+                 disc->reason, wifi_reason_str(disc->reason));
+        esp_timer_stop(s_reconnect_timer);
+        esp_timer_start_once(s_reconnect_timer, 2 * 1000 * 1000);
     } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
         ESP_LOGI(TAG, "Got IP: " IPSTR, IP2STR(&event->ip_info.ip));
+        esp_timer_stop(s_reconnect_timer);
         xEventGroupSetBits(s_wifi_events, WIFI_CONNECTED_BIT);
     }
 }
@@ -98,6 +169,12 @@ static void wifi_init_sta(void)
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_netif_create_default_wifi_sta();
+
+    const esp_timer_create_args_t timer_args = {
+        .callback = wifi_reconnect_cb,
+        .name = "wifi_reconnect",
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&timer_args, &s_reconnect_timer));
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
@@ -111,13 +188,22 @@ static void wifi_init_sta(void)
     strncpy((char *)wifi_config.sta.ssid, CONFIG_WIFI_SSID, sizeof(wifi_config.sta.ssid) - 1);
     strncpy((char *)wifi_config.sta.password, CONFIG_WIFI_PASSWORD, sizeof(wifi_config.sta.password) - 1);
     wifi_config.sta.threshold.authmode = WIFI_AUTH_OPEN;
+    /* iPhone hotspots advertise WPA2/WPA3 transition mode; PMF must be
+     * capable for the WPA3 handshake to complete. */
+    wifi_config.sta.pmf_cfg.capable = true;
+    wifi_config.sta.pmf_cfg.required = false;
+    wifi_config.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
 
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
     ESP_ERROR_CHECK(esp_wifi_start());
     esp_wifi_set_ps(WIFI_PS_NONE);
 
+    xEventGroupWaitBits(s_wifi_events, WIFI_STARTED_BIT, pdFALSE, pdTRUE, portMAX_DELAY);
+    wifi_scan_for_ssid();
+
     ESP_LOGI(TAG, "Connecting to Wi-Fi SSID \"%s\"...", CONFIG_WIFI_SSID);
+    esp_wifi_connect();
     xEventGroupWaitBits(s_wifi_events, WIFI_CONNECTED_BIT, pdFALSE, pdTRUE, portMAX_DELAY);
     ESP_LOGI(TAG, "Wi-Fi connected");
 }

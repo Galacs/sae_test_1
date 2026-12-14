@@ -21,16 +21,16 @@ config SERVER_URI
         Server URL to send data
 
 config MIC_ADC_CHANNEL
-    int "Microphone ADC1 channel"
-    default 6
-    range 0 7
+    int "Microphone ADC1 channel (ESP32-S3)"
+    default 0
+    range 0 9
     help
-        ADC1 channel connected to the analog microphone output:
-          0 = GPIO36, 1 = GPIO37, 2 = GPIO38, 3 = GPIO39,
-          4 = GPIO32, 5 = GPIO33, 6 = GPIO34, 7 = GPIO35.
+        ESP32-S3 ADC1 channel connected to the analog microphone output:
+          0 = GPIO1, 1 = GPIO2, 2 = GPIO3, 3 = GPIO4, 4 = GPIO5,
+          5 = GPIO6, 6 = GPIO7, 7 = GPIO8, 8 = GPIO9, 9 = GPIO10.
 
-        GPIO34 and GPIO35 are input-only and have no internal pull-up.
-        The default, channel 6, is GPIO34.
+        The default, channel 0, is GPIO1. Avoid GPIO0 (BOOT), GPIO19/20
+        (USB) and the strapping pins when choosing another pin.
 
 config REC_BUTTON_GPIO
     int "REC button GPIO (active low)"
