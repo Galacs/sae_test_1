@@ -73,6 +73,25 @@ The ADC scans the two channels sequentially, and the analog chains can have a
 small constant delay. Put a source exactly at **90°** (broadside), read the
 reported `tau`, and set `TDOA_OFFSET_US` to that value so broadside reads 0 µs.
 
+## LED ring
+
+The bearing is displayed on a 20-LED WS2813 ring on **GPIO8**, powered from 3.3 V.
+
+```text
+ESP32-S3 GPIO8 -- 330 ohm -- WS2813 DI
+WS2813 VDD -- 3.3 V -- 1000 uF -- GND
+WS2813 GND -- GND (common with ESP32)
+WS2813 BI (first LED) -- GND
+```
+
+- 20 LEDs = 18° per LED.
+- LED 0 is at `theta = 0°` (mic0 → mic1), indices increase counter-clockwise.
+- `LED_RING_OFFSET_DEG` rotates the mapping; `LED_RING_REVERSE` flips the index direction.
+- The primary direction is **red**; the mirrored (front/back ambiguous) direction is **blue**. Disable `LED_RING_SHOW_MIRROR` to show only theta.
+- Select the GPIO/count/orientation in `menuconfig > LED ring`.
+
+For a 5 V ring, use a 74AHCT125 level shifter between GPIO8 and DI.
+
 ## Offline WAV version
 
 The same algorithm is available on the PC for an audio file:

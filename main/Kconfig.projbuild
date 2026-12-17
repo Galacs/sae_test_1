@@ -34,3 +34,46 @@ config TDOA_OFFSET_US
         reported tau, and set this to that value so tau reads 0.
 
 endmenu
+
+menu "LED ring"
+
+config LED_RING_GPIO
+    int "LED ring data GPIO"
+    default 8
+    range 0 48
+    help
+        GPIO driving the WS2813 DI (data input) pin. Use a 330 ohm series
+        resistor. If the ring is 5 V powered, level-shift 3.3 V logic to 5 V
+        (e.g. 74AHCT125) and connect the first BI pin to GND.
+
+config LED_RING_COUNT
+    int "Number of LEDs in the ring"
+    default 20
+    range 1 64
+    help
+        Number of addressable LEDs. The default ring has 20 LEDs.
+
+config LED_RING_OFFSET_DEG
+    int "LED 0 angle offset (degrees)"
+    default 0
+    range 0 359
+    help
+        Physical angle of LED 0, measured from the mic0 -> mic1 axis.
+        theta = 0 points from mic0 to mic1.
+
+config LED_RING_REVERSE
+    bool "LED indices increase clockwise"
+    default n
+    help
+        The bearing angle increases counter-clockwise from the mic0 -> mic1
+        axis. Enable this if your ring is wired clockwise.
+
+config LED_RING_SHOW_MIRROR
+    bool "Also show the mirrored (front/back) direction"
+    default y
+    help
+        A two-microphone linear array cannot distinguish theta from 360-theta.
+        When enabled, the primary direction is red and the mirrored direction
+        is blue. When disabled, only theta is shown.
+
+endmenu

@@ -23,6 +23,7 @@
 #include "freertos/task.h"
 
 #include "esp_adc/adc_continuous.h"
+#include "led_strip.h"
 #include "esp_log.h"
 #include "hal/adc_types.h"
 #include "soc/soc_caps.h"
@@ -69,6 +70,8 @@ static float s_win[NFFT];
 
 static float s_z0[4][2];
 static float s_z1[4][2];
+
+static led_strip_handle_t s_led;
 
 static void fft_init(void)
 {
@@ -299,6 +302,68 @@ static void adc_init(void)
     ESP_ERROR_CHECK(adc_continuous_config(s_adc, &dig_cfg));
 }
 
+static void led_ring_init(void)
+{
+    led_strip_config_t strip_cfg = {
+        .strip_gpio_num = CONFIG_LED_RING_GPIO,
+        .max_leds = CONFIG_LED_RING_COUNT,
+        .led_model = LED_MODEL_WS2812, /* WS2813 uses the same 800 kHz GRB protocol */
+        .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB,
+        .flags.invert_out = false,
+    };
+    led_strip_rmt_config_t rmt_cfg = {
+        .clk_src = RMT_CLK_SRC_DEFAULT,
+        .resolution_hz = 10 * 1000 * 1000,
+        .mem_block_symbols = CONFIG_LED_RING_COUNT * 24,
+        .flags.with_dma = true,
+    };
+
+    esp_err_t err = led_strip_new_rmt_device(&strip_cfg, &rmt_cfg, &s_led);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "LED ring init failed: %s", esp_err_to_name(err));
+        s_led = NULL;
+        return;
+    }
+    led_strip_clear(s_led);
+    led_strip_refresh(s_led);
+    ESP_LOGI(TAG, "LED ring: GPIO%d, %d LEDs", CONFIG_LED_RING_GPIO, CONFIG_LED_RING_COUNT);
+}
+
+static int led_index_for_angle(float angle)
+{
+    float a = fmodf(angle + (float)CONFIG_LED_RING_OFFSET_DEG, 360.0f);
+    if (a < 0.0f) {
+        a += 360.0f;
+    }
+    int idx = (int)lroundf(a * (float)CONFIG_LED_RING_COUNT / 360.0f);
+    idx %= CONFIG_LED_RING_COUNT;
+#if CONFIG_LED_RING_REVERSE
+    idx = (CONFIG_LED_RING_COUNT - idx) % CONFIG_LED_RING_COUNT;
+#endif
+    return idx;
+}
+
+static void led_ring_show(float angle)
+{
+    if (s_led == NULL) {
+        return;
+    }
+
+    led_strip_clear(s_led);
+
+    int primary = led_index_for_angle(angle);
+    led_strip_set_pixel(s_led, primary, 80, 0, 0);
+
+#if CONFIG_LED_RING_SHOW_MIRROR
+    int mirror = led_index_for_angle(360.0f - angle);
+    if (mirror != primary) {
+        led_strip_set_pixel(s_led, mirror, 0, 0, 32);
+    }
+#endif
+
+    led_strip_refresh(s_led);
+}
+
 static float median5(const float *v)
 {
     float t[5];
@@ -321,6 +386,7 @@ void app_main(void)
     esp_log_level_set(TAG, ESP_LOG_INFO);
 
     fft_init();
+    led_ring_init();
     adc_init();
     ESP_ERROR_CHECK(adc_continuous_start(s_adc));
 
@@ -370,6 +436,7 @@ void app_main(void)
             ESP_LOGI(TAG,
                      "theta=%6.1f deg (mirror %6.1f)  tau=%+7.2f us  peak=%5.1f  rms=%4.0f/%4.0f",
                      med, 360.0f - med, tau_us, peak_ratio, rms0, rms1);
+            led_ring_show(med);
             if (rms0 < 2.0f || rms1 < 2.0f) {
                 ESP_LOGW(TAG, "Low signal on one mic; check bias/preamp");
             }

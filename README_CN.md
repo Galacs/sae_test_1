@@ -69,6 +69,25 @@ I (1217) BEARING: theta=  93.1 deg (mirror 266.9)  tau= +45.49 us  peak=  2.5  r
 ADC 按顺序扫描两个通道，模拟链路也可能存在固定延迟。将声源放在 **90°**
 （正侧方），读取终端中的 `tau`，把 `TDOA_OFFSET_US` 设为该值，使正侧方显示 0 µs。
 
+## LED 灯环
+
+方位角显示在 **GPIO8** 驱动的 20 颗 WS2813 灯环上，灯环使用 3.3 V 供电。
+
+```text
+ESP32-S3 GPIO8 -- 330 ohm -- WS2813 DI
+WS2813 VDD -- 3.3 V -- 1000 uF -- GND
+WS2813 GND -- GND（与 ESP32 共地）
+WS2813 BI（第一颗灯）-- GND
+```
+
+- 20 颗灯，每颗 18°。
+- LED 0 对应 `theta = 0°`（mic0 → mic1），索引逆时针递增。
+- `LED_RING_OFFSET_DEG` 可旋转映射；`LED_RING_REVERSE` 可反转索引方向。
+- 主方向为**红色**，镜像（前后模糊）方向为**蓝色**。关闭 `LED_RING_SHOW_MIRROR` 后只显示 theta。
+- 在 `menuconfig > LED ring` 中选择 GPIO、灯数和方向。
+
+若灯环为 5 V 供电，请在 GPIO8 与 DI 之间加 74AHCT125 电平转换。
+
 ## 离线 WAV 版本
 
 PC 上可使用相同算法处理音频文件：
