@@ -84,10 +84,15 @@ WS2813 GND -- GND (common with ESP32)
 WS2813 BI (first LED) -- GND
 ```
 
-- 20 LEDs = 18° per LED.
+- 20 LEDs = 18° per LED; brightness is a Gaussian angular gradient, so adjacent LEDs blend.
 - LED 0 is at `theta = 0°` (mic0 → mic1), indices increase counter-clockwise.
 - `LED_RING_OFFSET_DEG` rotates the mapping; `LED_RING_REVERSE` flips the index direction.
-- The primary direction is **red**; the mirrored (front/back ambiguous) direction is **blue**. Disable `LED_RING_SHOW_MIRROR` to show only theta.
+- The gradient is centered on the bearing: red at the bearing, then yellow→green→cyan→blue→magenta with angular distance. The mirrored direction is shown at 45 % brightness. Disable `LED_RING_SHOW_MIRROR` to show only theta.
+- `LED_RING_GRADIENT_SIGMA_DEG` controls the gradient width (default 12°).
+- `LED_RING_BASE_BRIGHTNESS_PERCENT` sets a dim background (default 0).
+- `LED_RING_HUE_PER_DEG` controls how fast the color changes with angular distance (default 8).
+- `LED_RING_SMOOTHING_PERCENT` controls temporal smoothing (default 45 % per 102 ms window).
+- `LED_RING_MAX_STEP_DEG` limits the angle change per update (default 10° at 10 Hz, ≈100°/s).
 - Select the GPIO/count/orientation in `menuconfig > LED ring`.
 
 For a 5 V ring, use a 74AHCT125 level shifter between GPIO8 and DI.

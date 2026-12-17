@@ -53,6 +53,52 @@ config LED_RING_COUNT
     help
         Number of addressable LEDs. The default ring has 20 LEDs.
 
+config LED_RING_GRADIENT_SIGMA_DEG
+    int "Gradient width (1 sigma, degrees)"
+    default 12
+    range 4 45
+    help
+        Width of the Gaussian angular gradient. Smaller values give a narrow
+        pointer; larger values light more of the ring. LED spacing is 18
+        degrees on a 20-LED ring, so 12 degrees makes adjacent LEDs blend.
+
+config LED_RING_BASE_BRIGHTNESS_PERCENT
+    int "Rainbow base brightness (%)"
+    default 0
+    range 0 50
+    help
+        The hue of each LED is based on its angular distance from the bearing:
+        red at the bearing, then yellow/green/cyan/blue/magenta towards the
+        edges. This is the dim background brightness of the whole ring.
+        The default 0 shows only the moving multi-color lobe.
+
+config LED_RING_HUE_PER_DEG
+    int "Hue change per degree from bearing"
+    default 8
+    range 1 20
+    help
+        How quickly the color changes with angular distance from the bearing.
+        8 means a full 360 degree hue sweep over 45 degrees; 4 is slower and
+        12 is faster.
+
+config LED_RING_SMOOTHING_PERCENT
+    int "LED bearing smoothing (% per 100 ms)"
+    default 45
+    range 1 100
+    help
+        Exponential smoothing applied to the angle at each 102 ms window.
+        100 = no smoothing (follows every measurement), 45 = about a 0.2 s
+        time constant, 1 = very slow. The LED ring is refreshed every window.
+
+config LED_RING_MAX_STEP_DEG
+    int "LED maximum angle change per 102 ms update (degrees)"
+    default 10
+    range 1 18
+    help
+        Slew-rate limit applied after exponential smoothing. It prevents a
+        noisy measurement from snapping the ring to a new position. 10 degrees
+        per 102 ms is about 100 degrees per second.
+
 config LED_RING_OFFSET_DEG
     int "LED 0 angle offset (degrees)"
     default 0
@@ -73,7 +119,7 @@ config LED_RING_SHOW_MIRROR
     default y
     help
         A two-microphone linear array cannot distinguish theta from 360-theta.
-        When enabled, the primary direction is red and the mirrored direction
-        is blue. When disabled, only theta is shown.
+        When enabled, the mirrored direction is shown at 45 % brightness in
+        the same multi-color gradient. When disabled, only theta is shown.
 
 endmenu

@@ -80,10 +80,15 @@ WS2813 GND -- GND（与 ESP32 共地）
 WS2813 BI（第一颗灯）-- GND
 ```
 
-- 20 颗灯，每颗 18°。
+- 20 颗灯，每颗 18°；亮度按高斯角度渐变，相邻灯平滑过渡。
 - LED 0 对应 `theta = 0°`（mic0 → mic1），索引逆时针递增。
 - `LED_RING_OFFSET_DEG` 可旋转映射；`LED_RING_REVERSE` 可反转索引方向。
-- 主方向为**红色**，镜像（前后模糊）方向为**蓝色**。关闭 `LED_RING_SHOW_MIRROR` 后只显示 theta。
+- 渐变以方位角为中心：方位角处为红色，随角度距离依次变为黄→绿→青→蓝→品红。镜像方向以 45 % 亮度显示。关闭 `LED_RING_SHOW_MIRROR` 后只显示 theta。
+- `LED_RING_GRADIENT_SIGMA_DEG` 控制渐变宽度（默认 12°）。
+- `LED_RING_BASE_BRIGHTNESS_PERCENT` 设置背景亮度（默认 0）。
+- `LED_RING_HUE_PER_DEG` 控制颜色随角度变化的速度（默认 8）。
+- `LED_RING_SMOOTHING_PERCENT` 控制时间平滑（默认每个 102 ms 窗口 45 %）。
+- `LED_RING_MAX_STEP_DEG` 限制每次更新的角度变化（默认 10 Hz 下 10°，约 100°/s）。
 - 在 `menuconfig > LED ring` 中选择 GPIO、灯数和方向。
 
 若灯环为 5 V 供电，请在 GPIO8 与 DI 之间加 74AHCT125 电平转换。

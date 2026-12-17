@@ -329,18 +329,36 @@ static void led_ring_init(void)
     ESP_LOGI(TAG, "LED ring: GPIO%d, %d LEDs", CONFIG_LED_RING_GPIO, CONFIG_LED_RING_COUNT);
 }
 
-static int led_index_for_angle(float angle)
+static float led_angle_for_index(int i)
 {
-    float a = fmodf(angle + (float)CONFIG_LED_RING_OFFSET_DEG, 360.0f);
+    const int count = CONFIG_LED_RING_COUNT;
+#if CONFIG_LED_RING_REVERSE
+    int j = (count - i) % count;
+#else
+    int j = i;
+#endif
+    float a = (float)j * 360.0f / (float)count + (float)CONFIG_LED_RING_OFFSET_DEG;
+    a = fmodf(a, 360.0f);
     if (a < 0.0f) {
         a += 360.0f;
     }
-    int idx = (int)lroundf(a * (float)CONFIG_LED_RING_COUNT / 360.0f);
-    idx %= CONFIG_LED_RING_COUNT;
-#if CONFIG_LED_RING_REVERSE
-    idx = (CONFIG_LED_RING_COUNT - idx) % CONFIG_LED_RING_COUNT;
-#endif
-    return idx;
+    return a;
+}
+
+static float angular_distance(float led_angle, float target)
+{
+    float d = fabsf(led_angle - target);
+    if (d > 180.0f) {
+        d = 360.0f - d;
+    }
+    return d;
+}
+
+static float angular_weight(float led_angle, float target, float sigma)
+{
+    float d = angular_distance(led_angle, target);
+    float x = d / sigma;
+    return expf(-0.5f * x * x);
 }
 
 static void led_ring_show(float angle)
@@ -349,26 +367,46 @@ static void led_ring_show(float angle)
         return;
     }
 
-    led_strip_clear(s_led);
+    const float sigma = (float)CONFIG_LED_RING_GRADIENT_SIGMA_DEG;
+    const float mirror = 360.0f - angle;
+    const bool show_mirror = (angle > 1.0f && angle < 179.0f);
 
-    int primary = led_index_for_angle(angle);
-    led_strip_set_pixel(s_led, primary, 80, 0, 0);
-
+    for (int i = 0; i < CONFIG_LED_RING_COUNT; i++) {
+        float led_angle = led_angle_for_index(i);
+        float wp = angular_weight(led_angle, angle, sigma);
+        float wm = 0.0f;
 #if CONFIG_LED_RING_SHOW_MIRROR
-    int mirror = led_index_for_angle(360.0f - angle);
-    if (mirror != primary) {
-        led_strip_set_pixel(s_led, mirror, 0, 0, 32);
-    }
+        if (show_mirror) {
+            wm = angular_weight(led_angle, mirror, sigma);
+        }
 #endif
+        float w = wp;
+        float d = angular_distance(led_angle, angle);
+#if CONFIG_LED_RING_SHOW_MIRROR
+        if (show_mirror && (0.45f * wm) > w) {
+            w = 0.45f * wm;
+            d = angular_distance(led_angle, mirror);
+        }
+#endif
+        const float base = (float)CONFIG_LED_RING_BASE_BRIGHTNESS_PERCENT / 100.0f;
+        float v = base + (1.0f - base) * w;
+        int value = (int)(255.0f * v);
+        if (value > 255) {
+            value = 255;
+        }
 
+        float hue_f = fmodf(d * (float)CONFIG_LED_RING_HUE_PER_DEG, 360.0f);
+        uint16_t hue = (uint16_t)lroundf(hue_f) % 360;
+        led_strip_set_pixel_hsv(s_led, i, hue, 255, (uint8_t)value);
+    }
     led_strip_refresh(s_led);
 }
 
-static float median5(const float *v)
+static float median3(const float *v)
 {
-    float t[5];
+    float t[3];
     memcpy(t, v, sizeof(t));
-    for (int i = 1; i < 5; i++) {
+    for (int i = 1; i < 3; i++) {
         float key = t[i];
         int j = i - 1;
         while (j >= 0 && t[j] > key) {
@@ -377,7 +415,7 @@ static float median5(const float *v)
         }
         t[j + 1] = key;
     }
-    return t[2];
+    return t[1];
 }
 
 void app_main(void)
@@ -404,8 +442,10 @@ void app_main(void)
         biquad_filter(s_x1, s_z1);
     }
 
-    float hist[5];
-    int hist_count = 0;
+    float hist[3] = {0};
+    int hist_idx = 0;
+    int hist_fill = 0;
+    float smooth_angle = -1.0f;
     uint32_t windows = 0;
 
     while (true) {
@@ -430,17 +470,37 @@ void app_main(void)
             continue;
         }
 
-        hist[hist_count++] = angle;
-        if (hist_count == 5) {
-            float med = median5(hist);
+        hist[hist_idx] = angle;
+        hist_idx = (hist_idx + 1) % 3;
+        if (hist_fill < 3) {
+            hist_fill++;
+        }
+
+        float target = (hist_fill == 3) ? median3(hist) : angle;
+        if (smooth_angle < 0.0f) {
+            smooth_angle = target;
+        } else {
+            const float alpha = (float)CONFIG_LED_RING_SMOOTHING_PERCENT / 100.0f;
+            float step = alpha * (target - smooth_angle);
+            const float max_step = (float)CONFIG_LED_RING_MAX_STEP_DEG;
+            if (step > max_step) {
+                step = max_step;
+            } else if (step < -max_step) {
+                step = -max_step;
+            }
+            smooth_angle += step;
+        }
+
+        /* 10 Hz LED update, with the smoothed angle. */
+        led_ring_show(smooth_angle);
+
+        if ((windows % 5) == 0) {
             ESP_LOGI(TAG,
                      "theta=%6.1f deg (mirror %6.1f)  tau=%+7.2f us  peak=%5.1f  rms=%4.0f/%4.0f",
-                     med, 360.0f - med, tau_us, peak_ratio, rms0, rms1);
-            led_ring_show(med);
+                     target, 360.0f - target, tau_us, peak_ratio, rms0, rms1);
             if (rms0 < 2.0f || rms1 < 2.0f) {
                 ESP_LOGW(TAG, "Low signal on one mic; check bias/preamp");
             }
-            hist_count = 0;
         }
 
         vTaskDelay(pdMS_TO_TICKS(1));
